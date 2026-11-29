@@ -2,7 +2,7 @@
   "use strict";
 
   const { renderMarkdown } = window.FreeChatMarkdown;
-  const { PROVIDER_CONFIG, normalizeGeminiModel, streamChatResponse, fetchOllamaModels } = window.FreeChatProviders;
+  const { PROVIDER_CONFIG, DEFAULT_CUSTOM_API_URL, normalizeGeminiModel, streamChatResponse, fetchOllamaModels } = window.FreeChatProviders;
 
   const STORAGE_KEYS = {
     chats: "freechat_chats_v1",
@@ -17,16 +17,29 @@
     writer: "You are a creative writer and editor. Craft engaging, clear, and well-structured text."
   };
 
-  const DEFAULT_SETTINGS = {
-    provider: "demo",
-    model: "offline-preview",
-    customModel: "",
-    apiKeys: { gemini: "", groq: "", openrouter: "" },
-    ollamaUrl: "http://localhost:11434",
-    persona: "general",
-    systemPrompt: PERSONA_PROMPTS.general,
-    temperature: 0.7
-  };
+  const DEFAULT_SETTINGS = DEFAULT_CUSTOM_API_URL
+    ? {
+        provider: "custom",
+        model: "default",
+        customModel: "",
+        customApiUrl: DEFAULT_CUSTOM_API_URL,
+        apiKeys: { gemini: "", groq: "", openrouter: "" },
+        ollamaUrl: "http://localhost:11434",
+        persona: "general",
+        systemPrompt: PERSONA_PROMPTS.general,
+        temperature: 0.7
+      }
+    : {
+        provider: "webllm",
+        model: "SmolLM2-360M-Instruct-q4f16_1-MLC",
+        customModel: "",
+        customApiUrl: "",
+        apiKeys: { gemini: "", groq: "", openrouter: "" },
+        ollamaUrl: "http://localhost:11434",
+        persona: "general",
+        systemPrompt: PERSONA_PROMPTS.general,
+        temperature: 0.7
+      };
 
   const state = {
     chats: [],
@@ -65,7 +78,6 @@
 
     messagesContainer: document.getElementById("messagesContainer"),
     emptyState: document.getElementById("emptyState"),
-    setupFreeAiBtn: document.getElementById("setupFreeAiBtn"),
     messagesList: document.getElementById("messagesList"),
 
     attachmentChip: document.getElementById("attachmentChip"),
@@ -80,6 +92,8 @@
     settingsModal: document.getElementById("settingsModal"),
     closeSettingsBtn: document.getElementById("closeSettingsBtn"),
     providerSelect: document.getElementById("providerSelect"),
+    customApiUrlGroup: document.getElementById("customApiUrlGroup"),
+    customApiUrlInput: document.getElementById("customApiUrlInput"),
     providerInfoBox: document.getElementById("providerInfoBox"),
     modelSelect: document.getElementById("modelSelect"),
     customModelGroup: document.getElementById("customModelGroup"),
@@ -106,6 +120,21 @@
         ...saved,
         apiKeys: { ...DEFAULT_SETTINGS.apiKeys, ...(saved.apiKeys || {}) }
       };
+      if (merged.provider === "demo" && DEFAULT_CUSTOM_API_URL) {
+        merged.provider = "custom";
+        merged.model = "default";
+      } else if (merged.provider === "demo" && !DEFAULT_CUSTOM_API_URL) {
+        merged.provider = "webllm";
+        merged.model = "SmolLM2-360M-Instruct-q4f16_1-MLC";
+      }
+      if (merged.provider === "custom" && !merged.customApiUrl) {
+        if (DEFAULT_CUSTOM_API_URL) {
+          merged.customApiUrl = DEFAULT_CUSTOM_API_URL;
+        } else {
+          merged.provider = "webllm";
+          merged.model = "SmolLM2-360M-Instruct-q4f16_1-MLC";
+        }
+      }
       if (merged.provider === "gemini") {
         const nextModel = normalizeGeminiModel(merged.model);
         if (nextModel !== merged.model) {
@@ -436,6 +465,7 @@
         provider: state.settings.provider,
         model: state.settings.model,
         customModel: state.settings.customModel,
+        customApiUrl: state.settings.customApiUrl,
         apiKeys: state.settings.apiKeys,
         ollamaUrl: state.settings.ollamaUrl,
         messages: contextMessages,
@@ -504,6 +534,9 @@
       el.modelSelect.value = state.settings.model;
     }
 
+    el.customApiUrlGroup.classList.toggle("hidden", provider !== "custom");
+    el.customApiUrlInput.value = state.settings.customApiUrl || DEFAULT_CUSTOM_API_URL || "";
+
     el.apiKeyGroup.classList.toggle("hidden", !cfg.requiresKey);
     if (cfg.requiresKey) {
       el.apiKeyInput.value = state.settings.apiKeys[provider] || "";
@@ -539,6 +572,7 @@
     state.settings.provider = provider;
     state.settings.model = el.modelSelect.value;
     state.settings.customModel = el.customModelInput.value.trim();
+    state.settings.customApiUrl = el.customApiUrlInput.value.trim();
     if (cfg.requiresKey) {
       state.settings.apiKeys[provider] = el.apiKeyInput.value.trim();
     }
@@ -606,7 +640,6 @@
         openSettingsModal();
       }
     });
-    el.setupFreeAiBtn.addEventListener("click", openSettingsModal);
 
     el.closeSettingsBtn.addEventListener("click", closeSettingsModal);
     el.cancelSettingsBtn.addEventListener("click", closeSettingsModal);

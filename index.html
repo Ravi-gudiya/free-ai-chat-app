@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FreeChat AI — Free AI Chat App</title>
+  <title>My AI — Chat Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -16,7 +16,7 @@
       <div class="sidebar-header">
         <div class="brand">
           <span class="brand-logo" aria-hidden="true">✦</span>
-          <span class="brand-name">FreeChat AI</span>
+          <span class="brand-name">My AI</span>
         </div>
         <button id="newChatBtn" class="btn btn-primary btn-sm" title="Start a new chat">
           <span>+ New Chat</span>
@@ -37,7 +37,7 @@
       <div class="sidebar-footer">
         <div id="activeProviderPill" class="provider-pill" role="button" tabindex="0" title="Configure AI provider">
           <span class="status-dot"></span>
-          <span id="activeProviderLabel" class="provider-pill-text">Demo Mode</span>
+          <span id="activeProviderLabel" class="provider-pill-text">My AI • Ready</span>
           <span class="provider-pill-gear">⚙</span>
         </div>
         <div class="sidebar-actions">
@@ -54,9 +54,9 @@
           <button id="menuToggleBtn" class="icon-btn mobile-only" aria-label="Toggle sidebar" title="Toggle sidebar">
             ☰
           </button>
-          <button id="providerQuickBtn" class="model-selector-btn" title="Switch AI provider or model">
-            <span id="topbarProviderBadge" class="badge">Demo</span>
-            <span id="topbarModelName" class="model-name">Offline Preview</span>
+          <button id="providerQuickBtn" class="model-selector-btn" title="Switch AI model or settings">
+            <span id="topbarProviderBadge" class="badge">AI</span>
+            <span id="topbarModelName" class="model-name">Assistant</span>
             <span class="chevron">▾</span>
           </button>
         </div>
@@ -93,12 +93,10 @@
         <div id="emptyState" class="empty-state">
           <div class="empty-hero">
             <div class="hero-icon">✦</div>
-            <h1>Free AI Chat App</h1>
+            <h1>How can I help you today?</h1>
             <p class="hero-subtitle">
-              100% free &amp; private. Chat using <strong>In-Browser WebGPU AI</strong> (no API key),
-              <strong>Free API Tiers</strong> (Gemini, Groq, OpenRouter), or <strong>Local Ollama</strong>.
+              Ask anything, write or debug code, summarize files, or brainstorm ideas.
             </p>
-            <button id="setupFreeAiBtn" class="btn btn-primary">Choose Free AI Mode</button>
           </div>
 
           <div class="starter-grid">
@@ -140,7 +138,7 @@
           <textarea
             id="promptInput"
             rows="1"
-            placeholder="Message FreeChat AI... (Enter to send, Shift+Enter for new line)"
+            placeholder="Message AI... (Enter to send, Shift+Enter for new line)"
             aria-label="Chat message input"
           ></textarea>
 
@@ -152,7 +150,7 @@
           </button>
         </form>
         <p class="composer-hint">
-          Your chats and API keys stay locally in your browser (<code>localStorage</code>).
+          AI responses may be inaccurate. Your chats stay saved locally in your browser.
         </p>
       </footer>
     </main>
@@ -162,7 +160,7 @@
   <div id="settingsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="settingsTitle">Free AI Provider Settings</h2>
+        <h2 id="settingsTitle">AI Settings</h2>
         <button id="closeSettingsBtn" class="icon-btn" aria-label="Close settings">✕</button>
       </div>
 
@@ -170,13 +168,20 @@
         <div class="form-group">
           <label for="providerSelect">AI Provider</label>
           <select id="providerSelect">
-            <option value="webllm">In-Browser AI (WebGPU — 100% Free, No API Key)</option>
-            <option value="gemini">Google Gemini (Free API Key)</option>
-            <option value="groq">Groq (Free Fast API Key)</option>
+            <option value="custom">My Own API (Cloudflare Worker / Custom Endpoint)</option>
+            <option value="webllm">In-Browser AI (WebGPU — Zero API Key)</option>
+            <option value="gemini">Google Gemini (Direct API Key)</option>
+            <option value="groq">Groq (Direct API Key)</option>
             <option value="openrouter">OpenRouter (Free Models Tier)</option>
-            <option value="ollama">Ollama (Local Server — 100% Free)</option>
-            <option value="demo">Offline Preview Mode (UI Demo)</option>
+            <option value="ollama">Ollama (Local Server)</option>
+            <option value="demo">Offline Preview Mode</option>
           </select>
+        </div>
+
+        <!-- Custom API URL -->
+        <div id="customApiUrlGroup" class="form-group hidden">
+          <label for="customApiUrlInput">Backend API URL</label>
+          <input id="customApiUrlInput" type="url" placeholder="https://your-worker.your-name.workers.dev" />
         </div>
 
         <!-- Provider-specific instructions -->

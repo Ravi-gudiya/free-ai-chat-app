@@ -1,7 +1,18 @@
 (function (global) {
   "use strict";
 
+  // Paste your deployed Cloudflare Worker URL here so all visitors can chat immediately without entering any key:
+  const DEFAULT_CUSTOM_API_URL = "";
+
   const PROVIDER_CONFIG = {
+    custom: {
+      name: "My AI",
+      badge: "AI",
+      requiresKey: false,
+      infoHtml:
+        'Connects to <strong>your own Cloudflare Worker API</strong> (from <code>cloudflare-worker/worker.js</code>) so your API keys stay hidden on the server and visitors can chat directly.',
+      models: [{ id: "default", label: "Fast Assistant" }]
+    },
     webllm: {
       name: "In-Browser AI",
       badge: "Free • Local",
@@ -392,15 +403,17 @@
     return fullText;
   }
 
-  async function streamWebLLM({ model, messages, systemPrompt, temperature, signal, onToken, onModelProgress }) {
-    if (!navigator.gpu) {
-      throw new Error("WebGPU is not supported in this browser. Try Chrome/Edge 113+ or switch to a free API key (Gemini/Groq).");
+  async function streamWebLLM({ model, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress }) {
+    const adapter = navigator.gpu ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+    if (!adapter) {
+      throw new Error("WebGPU is not supported on this browser/device. Open in Chrome/Edge 113+ on desktop, or open ⚙ Settings to use a free Gemini/Groq API key.");
     }
     if (window.location.protocol === "file:") {
       throw new Error("In-Browser WebGPU AI requires serving over http://localhost (browser security blocks model cache on file://). Use Gemini/Groq on file://, or run a local static server.");
     }
 
     if (!webllmEngine || loadedWebllmModel !== model) {
+      onStatus?.("Downloading & loading in-browser AI model (first time only)...");
       onModelProgress?.({ text: `Loading ${model}...`, progress: 0 });
       const webllm = await import("https://esm.run/@mlc-ai/web-llm");
       webllmEngine = await webllm.CreateMLCEngine(model, {
@@ -461,6 +474,58 @@
     return fullText;
   }
 
+  async function streamCustomApi({ endpoint, model, messages, systemPrompt, temperature, signal, onToken }) {
+    const targetUrl = (endpoint || DEFAULT_CUSTOM_API_URL || "").trim();
+    if (!targetUrl) {
+      throw new Error(
+        "Your backend API URL is not configured yet. Deploy cloudflare-worker/worker.js on Cloudflare (free) and paste your Worker URL in ⚙ Settings → Backend API URL."
+      );
+    }
+
+    const response = await fetch(targetUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ model, messages, systemPrompt, temperature })
+    });
+
+    if (!response.ok) throw await extractHttpError(response);
+
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (contentType.includes("application/json")) {
+      const json = await response.json();
+      if (json?.error) throw new Error(typeof json.error === "string" ? json.error : json.error.message || "API error");
+      const text = json?.text || json?.reply || json?.response || json?.choices?.[0]?.message?.content || "";
+      if (text) onToken(text, text);
+      return text;
+    }
+
+    let fullText = "";
+    await readSseLines(
+      response,
+      (line) => {
+        if (!line.startsWith("data:")) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") return;
+        try {
+          const json = JSON.parse(payload);
+          if (json?.error) {
+            throw new Error(typeof json.error === "string" ? json.error : json.error.message || "Stream error");
+          }
+          const delta = json?.text ?? json?.choices?.[0]?.delta?.content ?? "";
+          if (delta) {
+            fullText += delta;
+            onToken(delta, fullText);
+          }
+        } catch (parseErr) {
+          if (!(parseErr instanceof SyntaxError)) throw parseErr;
+        }
+      },
+      signal
+    );
+    return fullText;
+  }
+
   async function fetchOllamaModels(baseUrl) {
     const cleanUrl = (baseUrl || "http://localhost:11434").replace(/\/+$/, "");
     const response = await fetch(`${cleanUrl}/api/tags`);
@@ -470,11 +535,14 @@
   }
 
   async function streamChatResponse(options) {
-    const { provider, model, customModel, apiKeys, ollamaUrl, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress } = options;
+    const { provider, model, customModel, customApiUrl, apiKeys, ollamaUrl, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress } = options;
     const chosenModel = (customModel && customModel.trim()) || model;
 
+    if (provider === "custom") {
+      return streamCustomApi({ endpoint: customApiUrl, model: chosenModel, messages, systemPrompt, temperature, signal, onToken });
+    }
     if (provider === "webllm") {
-      return streamWebLLM({ model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onModelProgress });
+      return streamWebLLM({ model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress });
     }
     if (provider === "gemini") {
       return streamGemini({ apiKey: apiKeys.gemini, model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onStatus });
@@ -512,6 +580,7 @@
 
   global.FreeChatProviders = {
     PROVIDER_CONFIG,
+    DEFAULT_CUSTOM_API_URL,
     normalizeGeminiModel,
     streamChatResponse,
     fetchOllamaModels

@@ -1,28 +1,24 @@
-# FreeChat AI — Free AI Chat App
+# My AI — Personal AI Chat App
 
-A fast, zero-dependency AI chat web app that runs **100% free** right from your browser. No Node.js, Python, or paid subscription required.
+A fast, zero-dependency AI chat web app that runs on **GitHub Pages** and connects to **your own hidden AI API proxy** (Cloudflare Worker) so visitors can chat directly without seeing or entering any API keys.
 
-## How to Run
+## Live Website Setup (Your Own Free API Proxy)
 
-1. Open `index.html` directly in Chrome, Edge, or Firefox (double-click `index.html`).
-2. *(Optional, for In-Browser WebGPU AI)*: Serve this folder over `http://localhost` (for example with VS Code **Live Server** or `npx serve` / `python -m http.server`).
+1. **Deploy the Cloudflare Worker (`cloudflare-worker/worker.js`):**
+   - Sign in to [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Create Worker** (free tier: 100,000 requests/day).
+   - Paste the contents of `cloudflare-worker/worker.js` into `worker.js` and click **Deploy**.
+   - Go to Worker **Settings → Variables and Secrets** and add:
+     - `GEMINI_API_KEY` = your free key from [Google AI Studio](https://aistudio.google.com/apikey)
+     - *(Optional)* `GROQ_API_KEY` = your free key from [Groq Console](https://console.groq.com/keys) for ultra-fast fallback
+     - *(Optional)* `ALLOWED_ORIGIN` = `https://ravi-gudiya.github.io`
+2. **Connect the Worker URL to the Frontend:**
+   - Copy your Worker URL (e.g. `https://my-ai-api.<subdomain>.workers.dev`).
+   - Paste it into `DEFAULT_CUSTOM_API_URL` at the top of `providers.js` and commit to GitHub.
+   - Everyone visiting your GitHub Pages site can now chat immediately with zero setup.
 
-## Free AI Modes Supported
+## Other Supported Modes (in ⚙ Settings)
 
-Click the top bar model button or the **⚙ Settings** icon to switch modes anytime:
-
-1. **Google Gemini (Free API Key)** — Get a free key at [Google AI Studio](https://aistudio.google.com/apikey) and use `gemini-3.8-flash` (or `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-4-hydrogen`). Works directly even when opening `index.html` as a local file.
-2. **Groq (Free API Key)** — Get a free key at [Groq Console](https://console.groq.com/keys) for ultra-fast Llama 3.3 70B & Gemma 2.
-3. **OpenRouter (`:free` models)** — Get a free key at [OpenRouter](https://openrouter.ai/keys) and select `:free` models like Llama 3.3 70B, Gemma 3 27B, or DeepSeek R1.
-4. **In-Browser AI (WebGPU — Zero API Key)** — Runs open-source LLMs (`SmolLM2`, `Llama 3.2 1B`, `Qwen 2.5 1.5B`) completely locally inside your browser using WebGPU. *(Requires serving on `http://localhost` or `https://`)*
-5. **Ollama (Local & Free)** — Connect to a local [Ollama](https://ollama.com) instance at `http://localhost:11434`.
-6. **Offline Preview Mode** — Works immediately offline to test the UI, markdown, code blocks, and chat history.
-
-## Features
-
-- Streaming responses with **Stop** and **Regenerate** controls
-- Safe Markdown rendering with syntax-framed code blocks and one-click **Copy**
-- Multiple chat conversations saved in browser `localStorage` + search + JSON export
-- File attachment support (`.txt`, `.md`, `.js`, `.py`, `.json`, etc.)
-- Assistant personas (General, Coding Helper, Telugu & English Tutor, Creative Writer)
-- Dark & Light theme toggle
+- **My Own API** — Your deployed Cloudflare Worker or any custom backend endpoint
+- **Google Gemini / Groq / OpenRouter (`:free`)** — Direct browser calls with your own API key
+- **In-Browser AI (WebGPU)** — Runs open-source LLMs locally in Chrome/Edge with zero API key
+- **Ollama** — Connect to a local Ollama server (`http://localhost:11434`)
