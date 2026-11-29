@@ -1,8 +1,21 @@
 (function () {
   "use strict";
 
+  const React = window.React;
+  const ReactDOM = window.ReactDOM;
+  const { useState, useEffect, useRef, useMemo, useCallback } = React;
+  const { html } = window.AppUI;
+
   const { renderMarkdown } = window.FreeChatMarkdown;
-  const { PROVIDER_CONFIG, DEFAULT_CUSTOM_API_URL, normalizeGeminiModel, streamChatResponse, fetchOllamaModels } = window.FreeChatProviders;
+  const {
+    PROVIDER_CONFIG,
+    DEFAULT_CUSTOM_API_URL,
+    normalizeGeminiModel,
+    streamChatResponse,
+    fetchOllamaModels
+  } = window.FreeChatProviders;
+
+  const { Sidebar, Header, ModelSelectorModal, HeroEmptyState, ChatFeed, Composer, SettingsModal } = window.AppComponents;
 
   const STORAGE_KEYS = {
     chats: "freechat_chats_v1",
@@ -41,76 +54,6 @@
         temperature: 0.7
       };
 
-  const state = {
-    chats: [],
-    activeChatId: null,
-    settings: loadSettings(),
-    theme: localStorage.getItem(STORAGE_KEYS.theme) || "dark",
-    searchQuery: "",
-    attachment: null,
-    isGenerating: false,
-    abortController: null
-  };
-
-  const el = {
-    sidebarBackdrop: document.getElementById("sidebarBackdrop"),
-    sidebar: document.getElementById("sidebar"),
-    newChatBtn: document.getElementById("newChatBtn"),
-    searchChatsInput: document.getElementById("searchChatsInput"),
-    chatList: document.getElementById("chatList"),
-    activeProviderPill: document.getElementById("activeProviderPill"),
-    activeProviderLabel: document.getElementById("activeProviderLabel"),
-    exportChatsBtn: document.getElementById("exportChatsBtn"),
-    clearChatsBtn: document.getElementById("clearChatsBtn"),
-
-    menuToggleBtn: document.getElementById("menuToggleBtn"),
-    providerQuickBtn: document.getElementById("providerQuickBtn"),
-    topbarProviderBadge: document.getElementById("topbarProviderBadge"),
-    topbarModelName: document.getElementById("topbarModelName"),
-    personaSelect: document.getElementById("personaSelect"),
-    themeToggleBtn: document.getElementById("themeToggleBtn"),
-    openSettingsBtn: document.getElementById("openSettingsBtn"),
-
-    modelProgressBanner: document.getElementById("modelProgressBanner"),
-    modelProgressText: document.getElementById("modelProgressText"),
-    modelProgressPct: document.getElementById("modelProgressPct"),
-    modelProgressFill: document.getElementById("modelProgressFill"),
-
-    messagesContainer: document.getElementById("messagesContainer"),
-    emptyState: document.getElementById("emptyState"),
-    messagesList: document.getElementById("messagesList"),
-
-    attachmentChip: document.getElementById("attachmentChip"),
-    attachmentName: document.getElementById("attachmentName"),
-    removeAttachmentBtn: document.getElementById("removeAttachmentBtn"),
-    chatForm: document.getElementById("chatForm"),
-    fileInput: document.getElementById("fileInput"),
-    promptInput: document.getElementById("promptInput"),
-    stopBtn: document.getElementById("stopBtn"),
-    sendBtn: document.getElementById("sendBtn"),
-
-    settingsModal: document.getElementById("settingsModal"),
-    closeSettingsBtn: document.getElementById("closeSettingsBtn"),
-    providerSelect: document.getElementById("providerSelect"),
-    customApiUrlGroup: document.getElementById("customApiUrlGroup"),
-    customApiUrlInput: document.getElementById("customApiUrlInput"),
-    providerInfoBox: document.getElementById("providerInfoBox"),
-    modelSelect: document.getElementById("modelSelect"),
-    customModelGroup: document.getElementById("customModelGroup"),
-    customModelInput: document.getElementById("customModelInput"),
-    apiKeyGroup: document.getElementById("apiKeyGroup"),
-    apiKeyInput: document.getElementById("apiKeyInput"),
-    toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
-    ollamaUrlGroup: document.getElementById("ollamaUrlGroup"),
-    ollamaUrlInput: document.getElementById("ollamaUrlInput"),
-    fetchOllamaModelsBtn: document.getElementById("fetchOllamaModelsBtn"),
-    systemPromptInput: document.getElementById("systemPromptInput"),
-    temperatureInput: document.getElementById("temperatureInput"),
-    temperatureValue: document.getElementById("temperatureValue"),
-    cancelSettingsBtn: document.getElementById("cancelSettingsBtn"),
-    saveSettingsBtn: document.getElementById("saveSettingsBtn")
-  };
-
   function loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || "null");
@@ -148,10 +91,6 @@
     }
   }
 
-  function saveSettingsToStorage() {
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
-  }
-
   function loadChats() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.chats) || "[]");
@@ -161,602 +100,373 @@
     }
   }
 
-  function saveChats() {
-    localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(state.chats));
-  }
-
   function createId() {
-    return (crypto.randomUUID && crypto.randomUUID()) || `id_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return (
+      (crypto.randomUUID && crypto.randomUUID()) ||
+      `id_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    );
   }
 
-  function getActiveChat() {
-    return state.chats.find((c) => c.id === state.activeChatId) || null;
-  }
-
-  function createNewChat() {
-    const chat = {
-      id: createId(),
-      title: "New Chat",
-      updatedAt: Date.now(),
-      messages: []
-    };
-    state.chats.unshift(chat);
-    state.activeChatId = chat.id;
-    saveChats();
-    renderChatList();
-    renderMessages();
-    closeSidebarOnMobile();
-    el.promptInput.focus();
-    return chat;
-  }
-
-  function deleteChat(chatId) {
-    state.chats = state.chats.filter((c) => c.id !== chatId);
-    if (state.activeChatId === chatId) {
-      state.activeChatId = state.chats[0]?.id || null;
-    }
-    saveChats();
-    renderChatList();
-    renderMessages();
-  }
-
-  function applyTheme(theme) {
-    state.theme = theme;
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem(STORAGE_KEYS.theme, theme);
-    el.themeToggleBtn.textContent = theme === "dark" ? "☀" : "🌙";
-  }
-
-  function updateProviderDisplay() {
-    const cfg = PROVIDER_CONFIG[state.settings.provider] || PROVIDER_CONFIG.demo;
-    const modelName = (state.settings.customModel && state.settings.customModel.trim()) || state.settings.model;
-    const modelEntry = cfg.models.find((m) => m.id === modelName);
-    const shortModel = modelEntry ? modelEntry.label : modelName;
-
-    el.topbarProviderBadge.textContent = cfg.badge;
-    el.topbarModelName.textContent = `${cfg.name} • ${shortModel}`;
-    el.activeProviderLabel.textContent = `${cfg.name} (${cfg.badge})`;
-
-    const dot = el.activeProviderPill.querySelector(".status-dot");
-    if (dot) {
-      dot.classList.toggle("demo", state.settings.provider === "demo");
-    }
-    el.personaSelect.value = state.settings.persona || "general";
-  }
-
-  function renderChatList() {
-    const query = state.searchQuery.trim().toLowerCase();
-    const filtered = state.chats.filter((chat) => {
-      if (!query) return true;
-      return (
-        chat.title.toLowerCase().includes(query) ||
-        chat.messages.some((m) => m.content.toLowerCase().includes(query))
-      );
-    });
-
-    el.chatList.innerHTML = "";
-    if (!filtered.length) {
-      const empty = document.createElement("div");
-      empty.style.padding = "14px 10px";
-      empty.style.fontSize = "12.5px";
-      empty.style.color = "var(--text-muted)";
-      empty.textContent = query ? "No matching chats." : "No saved chats yet.";
-      el.chatList.appendChild(empty);
-      return;
-    }
-
-    for (const chat of filtered) {
-      const item = document.createElement("div");
-      item.className = `chat-item${chat.id === state.activeChatId ? " active" : ""}`;
-      item.setAttribute("role", "button");
-      item.tabIndex = 0;
-
-      const title = document.createElement("span");
-      title.className = "chat-item-title";
-      title.textContent = chat.title || "New Chat";
-
-      const delBtn = document.createElement("button");
-      delBtn.className = "chat-delete-btn";
-      delBtn.type = "button";
-      delBtn.title = "Delete chat";
-      delBtn.textContent = "✕";
-      delBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        deleteChat(chat.id);
-      });
-
-      item.addEventListener("click", () => {
-        if (state.isGenerating) return;
-        state.activeChatId = chat.id;
-        renderChatList();
-        renderMessages();
-        closeSidebarOnMobile();
-      });
-      item.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          item.click();
-        }
-      });
-
-      item.append(title, delBtn);
-      el.chatList.appendChild(item);
-    }
-  }
-
-  function renderMessageNode(msg, index, totalMessages, isStreamingNode = false) {
-    const row = document.createElement("div");
-    row.className = `message-row ${msg.role}`;
-
-    const avatar = document.createElement("div");
-    avatar.className = `avatar ${msg.role === "user" ? "user" : "ai"}`;
-    avatar.textContent = msg.role === "user" ? "You" : "✦";
-
-    const wrap = document.createElement("div");
-    wrap.className = "message-content-wrap";
-
-    const bubble = document.createElement("div");
-    bubble.className = `message-bubble${msg.role === "assistant" ? " markdown-body" : ""}`;
-    if (msg.role === "user") {
-      bubble.textContent = msg.displayContent || msg.content;
-    } else {
-      if (isStreamingNode && !msg.content) {
-        bubble.innerHTML = "<em>Thinking...</em>";
-      } else {
-        bubble.innerHTML = renderMarkdown(msg.content);
-      }
-      if (isStreamingNode) bubble.classList.add("typing-cursor");
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "message-actions";
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "msg-action-btn";
-    copyBtn.textContent = "Copy";
-    copyBtn.addEventListener("click", () => copyText(msg.content, copyBtn));
-    actions.appendChild(copyBtn);
-
-    if (msg.role === "assistant" && index === totalMessages - 1 && !state.isGenerating) {
-      const regenBtn = document.createElement("button");
-      regenBtn.type = "button";
-      regenBtn.className = "msg-action-btn";
-      regenBtn.textContent = "↻ Regenerate";
-      regenBtn.addEventListener("click", () => regenerateLastResponse());
-      actions.appendChild(regenBtn);
-    }
-
-    wrap.append(bubble, actions);
-    row.append(avatar, wrap);
-    return { row, bubble };
-  }
-
-  function renderMessages() {
-    const chat = getActiveChat();
-    const hasMessages = Boolean(chat && chat.messages.length > 0);
-    el.emptyState.classList.toggle("hidden", hasMessages);
-    el.messagesList.innerHTML = "";
-
-    if (!hasMessages) return;
-
-    chat.messages.forEach((msg, idx) => {
-      const isLastStreaming = state.isGenerating && idx === chat.messages.length - 1 && msg.role === "assistant";
-      const { row } = renderMessageNode(msg, idx, chat.messages.length, isLastStreaming);
-      el.messagesList.appendChild(row);
-    });
-
-    scrollToBottom();
-  }
-
-  function scrollToBottom() {
-    el.messagesContainer.scrollTop = el.messagesContainer.scrollHeight;
-  }
-
-  async function copyText(text, btn) {
-    try {
-      await navigator.clipboard.writeText(text);
-      const prev = btn.textContent;
-      btn.textContent = "Copied!";
-      setTimeout(() => {
-        btn.textContent = prev;
-      }, 1400);
-    } catch (_) {
-      // ignore clipboard errors
-    }
-  }
-
-  function updateComposerButtons() {
-    const hasInput = el.promptInput.value.trim().length > 0 || Boolean(state.attachment);
-    el.sendBtn.disabled = state.isGenerating || !hasInput;
-    el.sendBtn.classList.toggle("hidden", state.isGenerating);
-    el.stopBtn.classList.toggle("hidden", !state.isGenerating);
-  }
-
-  function autoResizeTextarea() {
-    el.promptInput.style.height = "auto";
-    el.promptInput.style.height = `${Math.min(el.promptInput.scrollHeight, 180)}px`;
-  }
-
-  function setAttachment(fileObj) {
-    state.attachment = fileObj;
-    if (fileObj) {
-      el.attachmentName.textContent = `📎 ${fileObj.name}`;
-      el.attachmentChip.classList.remove("hidden");
-    } else {
-      el.attachmentName.textContent = "";
-      el.attachmentChip.classList.add("hidden");
-      el.fileInput.value = "";
-    }
-    updateComposerButtons();
-  }
-
-  function showModelProgress(info) {
-    if (!info) return;
-    if (info.done) {
-      el.modelProgressBanner.classList.add("hidden");
-      return;
-    }
-    el.modelProgressBanner.classList.remove("hidden");
-    el.modelProgressText.textContent = info.text || "Loading model...";
-    const pct = Math.max(0, Math.min(100, info.progress || 0));
-    el.modelProgressPct.textContent = `${pct}%`;
-    el.modelProgressFill.style.width = `${pct}%`;
-  }
-
-  async function sendMessage(rawText) {
-    if (state.isGenerating) return;
-    const trimmed = rawText.trim();
-    if (!trimmed && !state.attachment) return;
-
-    let chat = getActiveChat();
-    if (!chat) chat = createNewChat();
-
-    let content = trimmed;
-    let displayContent = trimmed;
-    if (state.attachment) {
-      const fileHeader = `[Attached file: ${state.attachment.name}]`;
-      displayContent = trimmed ? `${fileHeader}\n\n${trimmed}` : fileHeader;
-      content = `${trimmed ? trimmed + "\n\n" : ""}Attached file (${state.attachment.name}):\n\`\`\`\n${state.attachment.content}\n\`\`\``;
-    }
-
-    if (chat.messages.length === 0) {
-      const titleBase = trimmed || state.attachment?.name || "New Chat";
-      chat.title = titleBase.slice(0, 42) + (titleBase.length > 42 ? "…" : "");
-    }
-
-    chat.messages.push({ role: "user", content, displayContent });
-    chat.updatedAt = Date.now();
-
-    el.promptInput.value = "";
-    autoResizeTextarea();
-    setAttachment(null);
-    saveChats();
-    renderChatList();
-
-    await runAssistantTurn(chat);
-  }
-
-  async function regenerateLastResponse() {
-    if (state.isGenerating) return;
-    const chat = getActiveChat();
-    if (!chat || !chat.messages.length) return;
-    if (chat.messages[chat.messages.length - 1].role === "assistant") {
-      chat.messages.pop();
-    }
-    if (!chat.messages.length) return;
-    await runAssistantTurn(chat);
-  }
-
-  async function runAssistantTurn(chat) {
-    const contextMessages = chat.messages.map((m) => ({ role: m.role, content: m.content }));
-    const assistantMsg = { role: "assistant", content: "" };
-    chat.messages.push(assistantMsg);
-
-    state.isGenerating = true;
-    state.abortController = new AbortController();
-    updateComposerButtons();
-    renderMessages();
-
-    const lastBubble = el.messagesList.lastElementChild?.querySelector(".message-bubble");
-
-    try {
-      await streamChatResponse({
-        provider: state.settings.provider,
-        model: state.settings.model,
-        customModel: state.settings.customModel,
-        customApiUrl: state.settings.customApiUrl,
-        apiKeys: state.settings.apiKeys,
-        ollamaUrl: state.settings.ollamaUrl,
-        messages: contextMessages,
-        systemPrompt: state.settings.systemPrompt,
-        temperature: Number(state.settings.temperature),
-        signal: state.abortController.signal,
-        onModelProgress: showModelProgress,
-        onStatus: (statusText) => {
-          if (!assistantMsg.content && lastBubble) {
-            const em = document.createElement("em");
-            em.textContent = statusText;
-            lastBubble.innerHTML = "";
-            lastBubble.appendChild(em);
-            scrollToBottom();
-          }
-        },
-        onToken: (_, fullText) => {
-          assistantMsg.content = fullText;
-          if (lastBubble) {
-            lastBubble.innerHTML = renderMarkdown(fullText);
-            scrollToBottom();
-          }
-        }
-      });
-
-      if (!assistantMsg.content) {
-        assistantMsg.content = "_(No response returned)_";
-      }
-    } catch (err) {
-      if (err && err.name === "AbortError") {
-        assistantMsg.content = assistantMsg.content
-          ? `${assistantMsg.content}\n\n_(Generation stopped)_`
-          : "_(Generation stopped)_";
-      } else {
-        assistantMsg.content = `**Error:** ${err?.message || "Failed to generate response."}`;
-      }
-      el.modelProgressBanner.classList.add("hidden");
-    } finally {
-      state.isGenerating = false;
-      state.abortController = null;
-      chat.updatedAt = Date.now();
-      saveChats();
-      updateComposerButtons();
-      renderMessages();
-    }
-  }
-
-  /* Settings Modal */
-  function populateSettingsModal(providerOverride) {
-    const provider = providerOverride || state.settings.provider;
-    const cfg = PROVIDER_CONFIG[provider] || PROVIDER_CONFIG.demo;
-
-    el.providerSelect.value = provider;
-    el.providerInfoBox.innerHTML = cfg.infoHtml;
-
-    el.modelSelect.innerHTML = "";
-    for (const m of cfg.models) {
-      const opt = document.createElement("option");
-      opt.value = m.id;
-      opt.textContent = m.label;
-      el.modelSelect.appendChild(opt);
-    }
-
-    const currentModelMatches = cfg.models.some((m) => m.id === state.settings.model);
-    if (provider === state.settings.provider && currentModelMatches) {
-      el.modelSelect.value = state.settings.model;
-    }
-
-    el.customApiUrlGroup.classList.toggle("hidden", provider !== "custom");
-    el.customApiUrlInput.value = state.settings.customApiUrl || DEFAULT_CUSTOM_API_URL || "";
-
-    el.apiKeyGroup.classList.toggle("hidden", !cfg.requiresKey);
-    if (cfg.requiresKey) {
-      el.apiKeyInput.value = state.settings.apiKeys[provider] || "";
-    }
-
-    const supportsCustom = provider === "openrouter" || provider === "ollama" || provider === "gemini" || provider === "groq";
-    el.customModelGroup.classList.toggle("hidden", !supportsCustom);
-    el.customModelInput.value = provider === state.settings.provider ? state.settings.customModel || "" : "";
-
-    el.ollamaUrlGroup.classList.toggle("hidden", provider !== "ollama");
-    el.ollamaUrlInput.value = state.settings.ollamaUrl || "http://localhost:11434";
-
-    el.systemPromptInput.value = state.settings.systemPrompt || PERSONA_PROMPTS.general;
-    el.temperatureInput.value = String(state.settings.temperature ?? 0.7);
-    el.temperatureValue.textContent = el.temperatureInput.value;
-  }
-
-  function openSettingsModal() {
-    populateSettingsModal();
-    el.settingsModal.classList.remove("hidden");
-  }
-
-  function closeSettingsModal() {
-    el.settingsModal.classList.add("hidden");
-    el.apiKeyInput.type = "password";
-    el.toggleApiKeyBtn.textContent = "Show";
-  }
-
-  function saveSettingsFromModal() {
-    const provider = el.providerSelect.value;
-    const cfg = PROVIDER_CONFIG[provider] || PROVIDER_CONFIG.demo;
-
-    state.settings.provider = provider;
-    state.settings.model = el.modelSelect.value;
-    state.settings.customModel = el.customModelInput.value.trim();
-    state.settings.customApiUrl = el.customApiUrlInput.value.trim();
-    if (cfg.requiresKey) {
-      state.settings.apiKeys[provider] = el.apiKeyInput.value.trim();
-    }
-    state.settings.ollamaUrl = el.ollamaUrlInput.value.trim() || "http://localhost:11434";
-    state.settings.systemPrompt = el.systemPromptInput.value.trim() || PERSONA_PROMPTS.general;
-    state.settings.temperature = Number(el.temperatureInput.value);
-
-    saveSettingsToStorage();
-    updateProviderDisplay();
-    closeSettingsModal();
-  }
-
-  function openSidebarOnMobile() {
-    el.sidebar.classList.add("open");
-    el.sidebarBackdrop.classList.add("open");
-  }
-
-  function closeSidebarOnMobile() {
-    el.sidebar.classList.remove("open");
-    el.sidebarBackdrop.classList.remove("open");
-  }
-
-  function exportAllChats() {
-    const blob = new Blob([JSON.stringify(state.chats, null, 2)], { type: "application/json" });
+  function downloadJson(data, filename) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `freechat-history-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  function bindEvents() {
-    el.newChatBtn.addEventListener("click", () => {
-      if (!state.isGenerating) createNewChat();
-    });
+  function App() {
+    const [chats, setChats] = useState(loadChats);
+    const [activeChatId, setActiveChatId] = useState(() => loadChats()[0]?.id || null);
+    const [settings, setSettings] = useState(loadSettings);
+    const [theme, setTheme] = useState(() => localStorage.getItem(STORAGE_KEYS.theme) || "dark");
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth <= 900);
+    const [searchQuery, setSearchQuery] = useState("");
+    const [promptText, setPromptText] = useState("");
+    const [attachment, setAttachment] = useState(null);
+    const [thinkingMode, setThinkingMode] = useState(false);
+    const [webSearchMode, setWebSearchMode] = useState(false);
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [statusText, setStatusText] = useState("");
+    const [modelProgress, setModelProgress] = useState(null);
+    const [modelSelectorOpen, setModelSelectorOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
 
-    el.searchChatsInput.addEventListener("input", (e) => {
-      state.searchQuery = e.target.value;
-      renderChatList();
-    });
+    const abortRef = useRef(null);
+    const viewportRef = useRef(null);
+    const chatsRef = useRef(chats);
+    chatsRef.current = chats;
 
-    el.exportChatsBtn.addEventListener("click", exportAllChats);
+    useEffect(() => {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem(STORAGE_KEYS.theme, theme);
+    }, [theme]);
 
-    el.clearChatsBtn.addEventListener("click", () => {
-      if (state.isGenerating) return;
-      if (!state.chats.length) return;
-      if (!window.confirm("Delete all saved chats?")) return;
-      state.chats = [];
-      state.activeChatId = null;
-      saveChats();
-      renderChatList();
-      renderMessages();
-    });
+    useEffect(() => {
+      localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(chats));
+    }, [chats]);
 
-    el.menuToggleBtn.addEventListener("click", openSidebarOnMobile);
-    el.sidebarBackdrop.addEventListener("click", closeSidebarOnMobile);
+    useEffect(() => {
+      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    }, [settings]);
 
-    el.openSettingsBtn.addEventListener("click", openSettingsModal);
-    el.providerQuickBtn.addEventListener("click", openSettingsModal);
-    el.activeProviderPill.addEventListener("click", openSettingsModal);
-    el.activeProviderPill.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openSettingsModal();
-      }
-    });
+    const activeChat = useMemo(
+      () => chats.find((c) => c.id === activeChatId) || null,
+      [chats, activeChatId]
+    );
 
-    el.closeSettingsBtn.addEventListener("click", closeSettingsModal);
-    el.cancelSettingsBtn.addEventListener("click", closeSettingsModal);
-    el.settingsModal.addEventListener("click", (e) => {
-      if (e.target === el.settingsModal) closeSettingsModal();
-    });
+    const scrollToBottom = useCallback(() => {
+      const node = viewportRef.current;
+      if (node) node.scrollTop = node.scrollHeight;
+    }, []);
 
-    el.providerSelect.addEventListener("change", (e) => {
-      populateSettingsModal(e.target.value);
-    });
+    useEffect(() => {
+      scrollToBottom();
+    }, [activeChat?.messages?.length, isGenerating, scrollToBottom]);
 
-    el.toggleApiKeyBtn.addEventListener("click", () => {
-      const hidden = el.apiKeyInput.type === "password";
-      el.apiKeyInput.type = hidden ? "text" : "password";
-      el.toggleApiKeyBtn.textContent = hidden ? "Hide" : "Show";
-    });
+    const createNewChat = useCallback(() => {
+      if (isGenerating) return;
+      const newChat = { id: createId(), title: "New Chat", updatedAt: Date.now(), messages: [] };
+      setChats((prev) => [newChat, ...prev]);
+      setActiveChatId(newChat.id);
+      if (window.innerWidth <= 900) setSidebarCollapsed(true);
+    }, [isGenerating]);
 
-    el.temperatureInput.addEventListener("input", (e) => {
-      el.temperatureValue.textContent = e.target.value;
-    });
+    const updateChatMessages = useCallback((chatId, updater) => {
+      setChats((prev) =>
+        prev.map((c) => (c.id === chatId ? { ...c, updatedAt: Date.now(), messages: updater(c.messages) } : c))
+      );
+    }, []);
 
-    el.fetchOllamaModelsBtn.addEventListener("click", async () => {
-      el.fetchOllamaModelsBtn.disabled = true;
-      el.fetchOllamaModelsBtn.textContent = "Loading...";
-      try {
-        const models = await fetchOllamaModels(el.ollamaUrlInput.value);
-        if (models.length) {
-          el.modelSelect.innerHTML = "";
-          for (const m of models) {
-            const opt = document.createElement("option");
-            opt.value = m.id;
-            opt.textContent = m.label;
-            el.modelSelect.appendChild(opt);
-          }
+    const runAssistantTurn = useCallback(
+      async (chatId, contextMessages) => {
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === chatId
+              ? { ...c, updatedAt: Date.now(), messages: [...contextMessages, { role: "assistant", content: "" }] }
+              : c
+          )
+        );
+
+        setIsGenerating(true);
+        setStatusText("Thinking...");
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        let effectivePrompt = settings.systemPrompt || PERSONA_PROMPTS.general;
+        if (thinkingMode) {
+          effectivePrompt += "\nThink carefully step-by-step before giving a clear final answer.";
         }
-      } catch (err) {
-        alert(`Could not connect to Ollama: ${err.message}`);
-      } finally {
-        el.fetchOllamaModelsBtn.disabled = false;
-        el.fetchOllamaModelsBtn.textContent = "Refresh Models";
-      }
-    });
+        if (webSearchMode) {
+          effectivePrompt += "\nProvide thorough, well-structured, up-to-date factual context and clearly note any uncertainty.";
+        }
 
-    el.saveSettingsBtn.addEventListener("click", saveSettingsFromModal);
+        let finalContent = "";
+        try {
+          await streamChatResponse({
+            provider: settings.provider,
+            model: settings.model,
+            customModel: settings.customModel,
+            customApiUrl: settings.customApiUrl,
+            apiKeys: settings.apiKeys,
+            ollamaUrl: settings.ollamaUrl,
+            messages: contextMessages,
+            systemPrompt: effectivePrompt,
+            temperature: Number(settings.temperature),
+            signal: controller.signal,
+            onModelProgress: (info) => {
+              if (!info || info.done) setModelProgress(null);
+              else setModelProgress(info);
+            },
+            onStatus: (text) => setStatusText(text),
+            onToken: (_, fullText) => {
+              finalContent = fullText;
+              updateChatMessages(chatId, (msgs) => {
+                const next = msgs.slice();
+                next[next.length - 1] = { role: "assistant", content: fullText };
+                return next;
+              });
+              scrollToBottom();
+            }
+          });
 
-    el.personaSelect.addEventListener("change", (e) => {
-      const persona = e.target.value;
-      state.settings.persona = persona;
-      state.settings.systemPrompt = PERSONA_PROMPTS[persona] || PERSONA_PROMPTS.general;
-      saveSettingsToStorage();
-    });
+          if (!finalContent) {
+            updateChatMessages(chatId, (msgs) => {
+              const next = msgs.slice();
+              next[next.length - 1] = { role: "assistant", content: "_(No response returned)_" };
+              return next;
+            });
+          }
+        } catch (err) {
+          const message =
+            err && err.name === "AbortError"
+              ? finalContent
+                ? `${finalContent}\n\n_(Generation stopped)_`
+                : "_(Generation stopped)_"
+              : `**Error:** ${err?.message || "Failed to generate response."}`;
 
-    el.themeToggleBtn.addEventListener("click", () => {
-      applyTheme(state.theme === "dark" ? "light" : "dark");
-    });
+          updateChatMessages(chatId, (msgs) => {
+            const next = msgs.slice();
+            next[next.length - 1] = { role: "assistant", content: message };
+            return next;
+          });
+          setModelProgress(null);
+        } finally {
+          setIsGenerating(false);
+          setStatusText("");
+          abortRef.current = null;
+        }
+      },
+      [settings, thinkingMode, webSearchMode, updateChatMessages, scrollToBottom]
+    );
 
-    document.querySelectorAll(".starter-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        const prompt = card.getAttribute("data-prompt") || "";
-        if (prompt) sendMessage(prompt);
-      });
-    });
+    const handleSend = useCallback(
+      async (overrideText) => {
+        if (isGenerating) return;
+        const raw = typeof overrideText === "string" ? overrideText : promptText;
+        const trimmed = raw.trim();
+        if (!trimmed && !attachment) return;
 
-    el.promptInput.addEventListener("input", () => {
-      autoResizeTextarea();
-      updateComposerButtons();
-    });
+        let targetId = activeChatId;
+        let existingMessages = activeChat ? activeChat.messages : [];
 
-    el.promptInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        if (!state.isGenerating) sendMessage(el.promptInput.value);
-      }
-    });
+        if (!targetId) {
+          const titleBase = trimmed || attachment?.name || "New Chat";
+          const newChat = {
+            id: createId(),
+            title: titleBase.slice(0, 42) + (titleBase.length > 42 ? "…" : ""),
+            updatedAt: Date.now(),
+            messages: []
+          };
+          targetId = newChat.id;
+          existingMessages = [];
+          setChats((prev) => [newChat, ...prev]);
+          setActiveChatId(targetId);
+        } else if (existingMessages.length === 0) {
+          const titleBase = trimmed || attachment?.name || "New Chat";
+          const newTitle = titleBase.slice(0, 42) + (titleBase.length > 42 ? "…" : "");
+          setChats((prev) => prev.map((c) => (c.id === targetId ? { ...c, title: newTitle } : c)));
+        }
 
-    el.chatForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      sendMessage(el.promptInput.value);
-    });
+        let content = trimmed;
+        let displayContent = trimmed;
+        if (attachment) {
+          const header = `[Attached file: ${attachment.name}]`;
+          displayContent = trimmed ? `${header}\n\n${trimmed}` : header;
+          content = `${trimmed ? trimmed + "\n\n" : ""}Attached file (${attachment.name}):\n\`\`\`\n${attachment.content}\n\`\`\``;
+        }
 
-    el.stopBtn.addEventListener("click", () => {
-      if (state.abortController) state.abortController.abort();
-    });
+        const nextMessages = [...existingMessages, { role: "user", content, displayContent }];
+        if (typeof overrideText !== "string") setPromptText("");
+        setAttachment(null);
 
-    el.fileInput.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      if (file.size > 200 * 1024) {
-        alert("Please choose a text/code file smaller than 200 KB.");
-        el.fileInput.value = "";
-        return;
-      }
-      const text = await file.text();
-      setAttachment({ name: file.name, content: text });
-    });
+        await runAssistantTurn(targetId, nextMessages);
+      },
+      [isGenerating, promptText, attachment, activeChatId, activeChat, runAssistantTurn]
+    );
 
-    el.removeAttachmentBtn.addEventListener("click", () => setAttachment(null));
+    const handleRegenerate = useCallback(async () => {
+      if (isGenerating || !activeChat || !activeChat.messages.length) return;
+      const msgs = activeChat.messages.slice();
+      if (msgs[msgs.length - 1].role === "assistant") msgs.pop();
+      if (!msgs.length) return;
+      await runAssistantTurn(activeChat.id, msgs);
+    }, [isGenerating, activeChat, runAssistantTurn]);
 
-    el.messagesList.addEventListener("click", (e) => {
-      const copyCodeBtn = e.target.closest(".copy-code-btn");
-      if (!copyCodeBtn) return;
-      const codeEl = copyCodeBtn.closest(".code-block")?.querySelector("pre code");
-      if (codeEl) copyText(codeEl.textContent || "", copyCodeBtn);
-    });
+    const handleRenameChat = useCallback((chatId, title) => {
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, title } : c)));
+    }, []);
+
+    const handleDeleteChat = useCallback(
+      (chatId) => {
+        if (isGenerating && chatId === activeChatId) return;
+        setChats((prev) => {
+          const next = prev.filter((c) => c.id !== chatId);
+          if (activeChatId === chatId) setActiveChatId(next[0]?.id || null);
+          return next;
+        });
+      },
+      [isGenerating, activeChatId]
+    );
+
+    const handleTogglePin = useCallback((chatId) => {
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, pinned: !c.pinned } : c)));
+    }, []);
+
+    const handleDuplicateChat = useCallback((chatId) => {
+      const source = chatsRef.current.find((c) => c.id === chatId);
+      if (!source) return;
+      const copy = {
+        ...structuredClone(source),
+        id: createId(),
+        title: `${source.title || "Chat"} (Copy)`,
+        pinned: false,
+        updatedAt: Date.now()
+      };
+      setChats((prev) => [copy, ...prev]);
+      setActiveChatId(copy.id);
+    }, []);
+
+    return html`
+      <div className="app-shell">
+        <${Sidebar}
+          chats=${chats}
+          activeChatId=${activeChatId}
+          collapsed=${sidebarCollapsed}
+          searchQuery=${searchQuery}
+          isGenerating=${isGenerating}
+          onSearchChange=${setSearchQuery}
+          onNewChat=${createNewChat}
+          onSelectChat=${(id) => {
+            if (isGenerating) return;
+            setActiveChatId(id);
+            if (window.innerWidth <= 900) setSidebarCollapsed(true);
+          }}
+          onRenameChat=${handleRenameChat}
+          onDeleteChat=${handleDeleteChat}
+          onTogglePin=${handleTogglePin}
+          onDuplicateChat=${handleDuplicateChat}
+          onExportChat=${(chat) => downloadJson(chat, `${(chat.title || "chat").replace(/[^a-z0-9_-]/gi, "_")}.json`)}
+          onExportAll=${() => downloadJson(chats, `my-ai-history-${new Date().toISOString().slice(0, 10)}.json`)}
+          onClearAll=${() => {
+            if (isGenerating || !chats.length) return;
+            if (!window.confirm("Delete all saved conversations?")) return;
+            setChats([]);
+            setActiveChatId(null);
+          }}
+          onCloseMobile=${() => setSidebarCollapsed((s) => !s)}
+        />
+
+        <main className="main-stage">
+          <${Header}
+            sidebarCollapsed=${sidebarCollapsed}
+            theme=${theme}
+            settings=${settings}
+            providerConfig=${PROVIDER_CONFIG}
+            onToggleSidebar=${() => setSidebarCollapsed((s) => !s)}
+            onOpenModelSelector=${() => setModelSelectorOpen(true)}
+            onOpenSettings=${() => setSettingsOpen(true)}
+            onToggleTheme=${() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          />
+
+          ${modelProgress &&
+          html`
+            <div className="progress-banner" role="status" aria-live="polite">
+              <div className="progress-banner-row">
+                <span>${modelProgress.text || "Loading model..."}</span>
+                <span>${Math.max(0, Math.min(100, modelProgress.progress || 0))}%</span>
+              </div>
+              <div className="progress-track">
+                <div
+                  className="progress-fill"
+                  style=${{ width: `${Math.max(0, Math.min(100, modelProgress.progress || 0))}%` }}
+                />
+              </div>
+            </div>
+          `}
+
+          <section ref=${viewportRef} className="chat-viewport" aria-live="polite">
+            ${!activeChat || activeChat.messages.length === 0
+              ? html`<${HeroEmptyState} onPickPrompt=${(p) => handleSend(p)} />`
+              : html`
+                  <${ChatFeed}
+                    messages=${activeChat.messages}
+                    isGenerating=${isGenerating}
+                    statusText=${statusText}
+                    renderMarkdown=${renderMarkdown}
+                    onRegenerate=${handleRegenerate}
+                    viewportRef=${viewportRef}
+                  />
+                `}
+          </section>
+
+          <${Composer}
+            promptText=${promptText}
+            attachment=${attachment}
+            isGenerating=${isGenerating}
+            thinkingMode=${thinkingMode}
+            webSearchMode=${webSearchMode}
+            onPromptChange=${setPromptText}
+            onAttachFile=${setAttachment}
+            onRemoveAttachment=${() => setAttachment(null)}
+            onToggleThinking=${() => setThinkingMode((v) => !v)}
+            onToggleWebSearch=${() => setWebSearchMode((v) => !v)}
+            onSend=${() => handleSend()}
+            onStop=${() => abortRef.current && abortRef.current.abort()}
+          />
+        </main>
+
+        <${ModelSelectorModal}
+          open=${modelSelectorOpen}
+          settings=${settings}
+          providerConfig=${PROVIDER_CONFIG}
+          onSelectProviderModel=${(provider, model) =>
+            setSettings((prev) => ({ ...prev, provider, model, customModel: "" }))}
+          onOpenSettingsForProvider=${(provider) => {
+            setModelSelectorOpen(false);
+            setSettings((prev) => ({ ...prev, provider }));
+            setSettingsOpen(true);
+          }}
+          onClose=${() => setModelSelectorOpen(false)}
+        />
+
+        <${SettingsModal}
+          open=${settingsOpen}
+          settings=${settings}
+          providerConfig=${PROVIDER_CONFIG}
+          personaPrompts=${PERSONA_PROMPTS}
+          onFetchOllamaModels=${fetchOllamaModels}
+          onSave=${(nextSettings) => {
+            setSettings(nextSettings);
+            setSettingsOpen(false);
+          }}
+          onClose=${() => setSettingsOpen(false)}
+        />
+      </div>
+    `;
   }
 
-  function init() {
-    state.chats = loadChats();
-    state.activeChatId = state.chats[0]?.id || null;
-
-    applyTheme(state.theme);
-    updateProviderDisplay();
-    renderChatList();
-    renderMessages();
-    updateComposerButtons();
-    bindEvents();
-  }
-
-  init();
+  ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
 })();
