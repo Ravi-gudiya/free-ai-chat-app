@@ -1034,9 +1034,9 @@
   function normalizeOcrText(text) {
     return String(text || "")
       .replace(/\r/g, "")
-      .replace(/\[\s*\]/g, "☐")
+      .replace(/\[\s*[\|_\/\\]?\s*\]|\[\|/g, "☐")
       .replace(/\[\s*[✓✔√v]\s*\]/gi, "☑")
-      .replace(/^(?:[:;\[\]|lIoOc(\)]{1,3}|TC|L)\s+(?=(?:Have not been|Have been|The KYC|As the DSC))/gm, "☐ ")
+      .replace(/^(?:[:;\[\]|lIoOc(\)]{1,3}|TC|L)\s+(?=(?:Have not|Have be|The KYC|As the DSC))/gm, "☐ ")
       .replace(/^[\|¦\[\]]+\s*/gm, "")
       .replace(/\s*[\|¦]+$/gm, "")
       .replace(/[ \t]{2,}/g, " ")
