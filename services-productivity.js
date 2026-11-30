@@ -830,19 +830,173 @@
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(srcCanvas, x0, y0, sw, sh, pad, pad, Math.round(sw * scale), Math.round(sh * scale));
 
-    // Whiten scan paper background while preserving antialiased stroke grays for LSTM OCR accuracy
+    // Contrast-stretch faint scan ink while keeping paper background white and antialiased edges smooth
     const imgData = ctx.getImageData(0, 0, out.width, out.height);
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (lum > 192) {
+      if (lum >= 218) {
         d[i] = d[i + 1] = d[i + 2] = 255;
-      } else if (lum < 90) {
-        d[i] = d[i + 1] = d[i + 2] = 0;
+      } else {
+        const stretched = lum <= 60 ? 0 : Math.min(255, Math.round(((lum - 60) * 255) / 158));
+        d[i] = d[i + 1] = d[i + 2] = stretched;
       }
     }
     ctx.putImageData(imgData, 0, 0);
     return out;
+  }
+
+  function extractAndMaskCheckboxes(cropCanvas, minBoxPx, maxBoxPx) {
+    const w = cropCanvas.width;
+    const h = cropCanvas.height;
+    if (w < minBoxPx || h < minBoxPx) return [];
+    const ctx = cropCanvas.getContext("2d");
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const total = w * h;
+    const dark = new Uint8Array(total);
+    for (let i = 0, p = 0; i < d.length; i += 4, p += 1) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (lum < 185) dark[p] = 1;
+    }
+
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(Math.min(total, 65536));
+    const boxes = [];
+
+    for (let start = 0; start < total; start += 1) {
+      if (!dark[start] || visited[start]) continue;
+      let qHead = 0;
+      let qTail = 0;
+      queue[qTail++] = start;
+      visited[start] = 1;
+      let bx0 = w;
+      let by0 = h;
+      let bx1 = 0;
+      let by1 = 0;
+      let overflow = false;
+
+      while (qHead < qTail) {
+        const cur = queue[qHead++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        if (cx < bx0) bx0 = cx;
+        if (cx > bx1) bx1 = cx;
+        if (cy < by0) by0 = cy;
+        if (cy > by1) by1 = cy;
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= h) continue;
+          const rowOff = ny * w;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= w) continue;
+            const np = rowOff + nx;
+            if (dark[np] && !visited[np]) {
+              visited[np] = 1;
+              if (qTail < queue.length) {
+                queue[qTail++] = np;
+              } else {
+                overflow = true;
+              }
+            }
+          }
+        }
+      }
+
+      if (overflow) continue;
+      const bw = bx1 - bx0 + 1;
+      const bh = by1 - by0 + 1;
+      if (bw < minBoxPx || bw > maxBoxPx || bh < minBoxPx || bh > maxBoxPx) continue;
+      if (Math.abs(bw - bh) > Math.max(8, Math.max(bw, bh) * 0.28)) continue;
+
+      const t = Math.max(3, Math.round(Math.min(bw, bh) * 0.18));
+      let topHits = 0;
+      let botHits = 0;
+      for (let x = bx0; x <= bx1; x += 1) {
+        let th = false;
+        let bhHit = false;
+        for (let dy = 0; dy <= t; dy += 1) {
+          if (by0 + dy <= by1 && dark[(by0 + dy) * w + x]) th = true;
+          if (by1 - dy >= by0 && dark[(by1 - dy) * w + x]) bhHit = true;
+        }
+        if (th) topHits += 1;
+        if (bhHit) botHits += 1;
+      }
+      if (topHits / bw < 0.62 || botHits / bw < 0.62) continue;
+
+      let leftHits = 0;
+      let rightHits = 0;
+      for (let y = by0; y <= by1; y += 1) {
+        let lh = false;
+        let rh = false;
+        const rowOff = y * w;
+        for (let dx = 0; dx <= t; dx += 1) {
+          if (bx0 + dx <= bx1 && dark[rowOff + bx0 + dx]) lh = true;
+          if (bx1 - dx >= bx0 && dark[rowOff + bx1 - dx]) rh = true;
+        }
+        if (lh) leftHits += 1;
+        if (rh) rightHits += 1;
+      }
+      if (leftHits / bh < 0.62 || rightHits / bh < 0.62) continue;
+
+      const ix0 = bx0 + t + 1;
+      const ix1 = bx1 - t - 1;
+      const iy0 = by0 + t + 1;
+      const iy1 = by1 - t - 1;
+      let innerDark = 0;
+      let innerTotal = 0;
+      if (ix1 > ix0 && iy1 > iy0) {
+        for (let y = iy0; y <= iy1; y += 1) {
+          const rowOff = y * w;
+          for (let x = ix0; x <= ix1; x += 1) {
+            innerTotal += 1;
+            if (dark[rowOff + x]) innerDark += 1;
+          }
+        }
+      }
+      const innerRatio = innerTotal > 0 ? innerDark / innerTotal : 0;
+      if (innerRatio > 0.55) continue;
+
+      boxes.push({
+        x0: bx0,
+        y0: by0,
+        x1: bx1,
+        y1: by1,
+        cx: (bx0 + bx1) / 2,
+        cy: (by0 + by1) / 2,
+        char: innerRatio >= 0.1 ? "☑" : "☐",
+        used: false,
+      });
+    }
+
+    if (boxes.length) {
+      ctx.fillStyle = "#ffffff";
+      for (const b of boxes) {
+        ctx.fillRect(Math.max(0, b.x0 - 2), Math.max(0, b.y0 - 2), Math.min(w, b.x1 - b.x0 + 5), Math.min(h, b.y1 - b.y0 + 5));
+      }
+    }
+    return boxes;
+  }
+
+  function mergeLineWordsWithCheckboxes(words, lineBbox, boxes) {
+    if (!boxes || !boxes.length) return words || [];
+    const ly0 = (lineBbox?.y0 || 0) - 10;
+    const ly1 = (lineBbox?.y1 || 0) + 10;
+    const matched = [];
+    for (const b of boxes) {
+      if (!b.used && b.cy >= ly0 && b.cy <= ly1) {
+        b.used = true;
+        matched.push({
+          text: b.char,
+          bbox: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 },
+        });
+      }
+    }
+    if (!matched.length) return words || [];
+    return [...(words || []), ...matched].sort((a, b) => (a.bbox?.x0 || 0) - (b.bbox?.x0 || 0));
   }
 
   function normalizeOcrText(text) {
@@ -1455,7 +1609,7 @@
           }));
           blocks.push(...buildFreeLinesXml(freeLines, workingCanvas.width, usableWidthTwips, pageMask, workingCanvas.height, pageHeightTwips));
         } else {
-          // Scanned PDF: create ONE reusable Tesseract worker and OCR each cell cleanly without border lines
+          // Scanned PDF: create ONE reusable Tesseract worker, render at crisp 3.0x DPI, extract checkboxes, and OCR cell-by-cell
           if (!ocrWorker) {
             await loadExternalScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
             ocrWorker = await global.Tesseract.createWorker("eng");
@@ -1464,7 +1618,13 @@
             }
           }
 
-          const oriented = await orientCanvasForOcr(ocrWorker, canvas, detectedAngle);
+          const hiViewport = page.getViewport({ scale: 3.0 });
+          const hiCanvas = document.createElement("canvas");
+          hiCanvas.width = Math.round(hiViewport.width);
+          hiCanvas.height = Math.round(hiViewport.height);
+          await page.render({ canvasContext: hiCanvas.getContext("2d"), viewport: hiViewport }).promise;
+
+          const oriented = await orientCanvasForOcr(ocrWorker, hiCanvas, detectedAngle);
           workingCanvas = deskewCanvas(oriented.canvas);
           detectedAngle = oriented.angle;
           if (detectedAngle === 90 || detectedAngle === 270) {
@@ -1484,9 +1644,9 @@
             const cellLines = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => []));
 
             for (let r = 0; r < rowCount; r += 1) {
-              const ry0 = table.rowYs[r] + 5;
-              const ry1 = table.rowYs[r + 1] - 5;
-              if (ry1 - ry0 < 10) continue;
+              const ry0 = table.rowYs[r] + 6;
+              const ry1 = table.rowYs[r + 1] - 6;
+              if (ry1 - ry0 < 12) continue;
 
               let c = 0;
               while (c < colCount) {
@@ -1497,21 +1657,27 @@
                 ) {
                   span += 1;
                 }
-                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[r + 1], 8);
-                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[r + 1], 8);
-                const cx0 = leftEdge + 5;
-                const cx1 = rightEdge - 5;
-                if (cx1 - cx0 >= 12 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 10)) {
-                  const cellScale = 2.4;
-                  const cellPad = 20;
+                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[r + 1], 9);
+                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[r + 1], 9);
+                const cx0 = leftEdge + 6;
+                const cx1 = rightEdge - 6;
+                if (cx1 - cx0 >= 14 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 12)) {
+                  const cellScale = 2.2;
+                  const cellPad = 22;
                   const crop = cropPaddedCanvas(workingCanvas, cx0, ry0, cx1, ry1, cellScale, cellPad);
+                  const minBox = Math.round(workingCanvas.width * 0.0085 * cellScale);
+                  const maxBox = Math.round(workingCanvas.width * 0.034 * cellScale);
+                  const cellBoxes = extractAndMaskCheckboxes(crop, minBox, maxBox);
                   const res = await ocrWorker.recognize(crop);
                   const rawLines = res?.data?.lines || [];
                   if (rawLines.length) {
                     const cellW = cx1 - cx0;
                     cellLines[r][c] = rawLines
                       .map((l) => {
-                        const txt = normalizeOcrText(l.text || "");
+                        const mergedWords = mergeLineWordsWithCheckboxes(l.words, l.bbox, cellBoxes);
+                        const txt = normalizeOcrText(
+                          mergedWords.length ? mergedWords.map((w) => w.text).join(" ") : l.text || ""
+                        );
                         if (!txt) return null;
                         const lx0 = cx0 + Math.max(0, ((l.bbox?.x0 || 0) - cellPad) / cellScale);
                         const lx1 = cx0 + Math.max(0, ((l.bbox?.x1 || 0) - cellPad) / cellScale);
@@ -1562,13 +1728,18 @@
 
           for (const band of bands) {
             if (!hasInkInBox(pageMask, 10, band.y0, workingCanvas.width - 10, band.y1, 20)) continue;
-            const scale = 1.4;
-            const pad = 16;
+            const scale = 1.8;
+            const pad = 20;
             const crop = cropPaddedCanvas(workingCanvas, 0, band.y0, workingCanvas.width, band.y1, scale, pad);
+            const minBox = Math.round(workingCanvas.width * 0.008 * scale);
+            const maxBox = Math.round(workingCanvas.width * 0.032 * scale);
+            const bandBoxes = extractAndMaskCheckboxes(crop, minBox, maxBox);
             const res = await ocrWorker.recognize(crop);
             const lines = [];
             for (const l of res?.data?.lines || []) {
-              const lWords = (l.words || []).filter((w) => normalizeOcrText(w.text || ""));
+              const lWords = mergeLineWordsWithCheckboxes(l.words, l.bbox, bandBoxes).filter((w) =>
+                normalizeOcrText(w.text || "")
+              );
               if (lWords.length > 1) {
                 let chunk = [lWords[0]];
                 for (let wi = 1; wi < lWords.length; wi += 1) {
@@ -1612,7 +1783,10 @@
                   });
                 }
               } else {
-                const txt = normalizeOcrText(l.text || "");
+                const mergedSingle = mergeLineWordsWithCheckboxes(l.words, l.bbox, bandBoxes);
+                const txt = normalizeOcrText(
+                  mergedSingle.length ? mergedSingle.map((w) => w.text).join(" ") : l.text || ""
+                );
                 if (!txt) continue;
                 const ly0 = band.y0 + Math.max(0, ((l.bbox?.y0 || 0) - pad) / scale);
                 const ly1 = band.y0 + Math.max(0, ((l.bbox?.y1 || 0) - pad) / scale);
