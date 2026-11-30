@@ -5,9 +5,20 @@
   const DEFAULT_CUSTOM_API_URL = "";
 
   const PROVIDER_CONFIG = {
-    custom: {
+    freecloud: {
       name: "My AI",
-      badge: "AI",
+      badge: "Zero Setup",
+      requiresKey: false,
+      infoHtml:
+        'Instant <strong>Zero-Setup Cloud AI</strong> — works immediately for every visitor with no API key, login, or WebGPU required.',
+      models: [
+        { id: "openai", label: "Smart Cloud AI (Free • Instant)" },
+        { id: "mistral", label: "Mistral Fast (Free)" }
+      ]
+    },
+    custom: {
+      name: "My Custom API",
+      badge: "Worker",
       requiresKey: false,
       infoHtml:
         'Connects to <strong>your own Cloudflare Worker API</strong> (from <code>cloudflare-worker/worker.js</code>) so your API keys stay hidden on the server and visitors can chat directly.',
@@ -21,9 +32,9 @@
         'Runs 100% free inside your browser using <strong>WebGPU</strong> — no API key or server needed. ' +
         'The first load downloads model weights and caches them locally. Requires Chrome/Edge 113+ with WebGPU.',
       models: [
-        { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 360M (Fastest, ~250MB)" },
-        { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (Balanced, ~700MB)" },
-        { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 1.5B (Smart, ~1GB)" }
+        { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (Recommended, ~700MB)" },
+        { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 1.5B (Smart, ~1GB)" },
+        { id: "SmolLM2-360M-Instruct-q4f16_1-MLC", label: "SmolLM2 360M (Ultra-light, ~250MB)" }
       ]
     },
     gemini: {
@@ -34,10 +45,10 @@
         'Get a free API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. ' +
         'Free tier includes generous daily requests for Flash models.',
       models: [
-        { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Recommended • Free)" },
-        { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Fastest • Free)" },
-        { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Free)" },
-        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Free)" }
+        { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Recommended • Free)" },
+        { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Fastest • Free)" },
+        { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Free)" },
+        { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Deep Reasoning)" }
       ]
     },
     groq: {
@@ -195,13 +206,17 @@
 
   const DEPRECATED_GEMINI_MODELS = new Set([
     "gemini-2.0-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-4-hydrogen"
   ]);
 
   function normalizeGeminiModel(model) {
     if (!model || DEPRECATED_GEMINI_MODELS.has(model)) {
-      return "gemini-3.8-flash";
+      return "gemini-2.5-flash";
     }
     return model;
   }
@@ -220,12 +235,7 @@
     }));
 
     const body = { contents };
-    if (/^gemini-3\.[68]/i.test(activeModel)) {
-      body.generationConfig = {
-        maxOutputTokens: 8192,
-        thinkingConfig: { thinkingLevel: "LOW" }
-      };
-    } else if (/^gemini-[34]/i.test(activeModel)) {
+    if (/^gemini-3/i.test(activeModel)) {
       body.generationConfig = { maxOutputTokens: 8192 };
     } else {
       body.generationConfig = { temperature, maxOutputTokens: 8192 };
@@ -413,9 +423,11 @@
     }
 
     if (!webllmEngine || loadedWebllmModel !== model) {
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
       onStatus?.("Downloading & loading in-browser AI model (first time only)...");
       onModelProgress?.({ text: `Loading ${model}...`, progress: 0 });
       const webllm = await import("https://esm.run/@mlc-ai/web-llm");
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
       webllmEngine = await webllm.CreateMLCEngine(model, {
         initProgressCallback: (report) => {
           onModelProgress?.({
@@ -426,11 +438,15 @@
       });
       loadedWebllmModel = model;
       onModelProgress?.({ text: "Model ready", progress: 100, done: true });
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
     }
 
     const chunks = await webllmEngine.chat.completions.create({
       messages: buildOpenAiMessages(messages, systemPrompt),
-      temperature,
+      temperature: Math.min(1, Math.max(0.1, Number(temperature ?? 0.6))),
+      max_tokens: 1024,
+      repetition_penalty: 1.15,
+      frequency_penalty: 0.25,
       stream: true
     });
 
@@ -534,10 +550,93 @@
     return (data.models || []).map((m) => ({ id: m.name, label: m.name }));
   }
 
+  async function streamFreeCloudAI({ model, messages, systemPrompt, temperature, signal, onToken, onStatus }) {
+    const activeModel = (model || "openai").trim() || "openai";
+    onStatus?.("Connecting to My AI Cloud...");
+
+    try {
+      const response = await fetch("https://text.pollinations.ai/openai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: activeModel,
+          messages: buildOpenAiMessages(messages, systemPrompt),
+          temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : 0.7,
+          private: true,
+          stream: true
+        })
+      });
+
+      if (response.ok) {
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (contentType.includes("text/event-stream")) {
+          let fullText = "";
+          await readSseLines(
+            response,
+            (line) => {
+              if (!line.startsWith("data:")) return;
+              const payload = line.slice(5).trim();
+              if (!payload || payload === "[DONE]") return;
+              try {
+                const json = JSON.parse(payload);
+                const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content ?? json?.text ?? "";
+                if (delta) {
+                  fullText += delta;
+                  onToken(delta, fullText);
+                }
+              } catch (_) {
+                // ignore partial SSE frames
+              }
+            },
+            signal
+          );
+          if (fullText.trim()) return fullText;
+        } else if (contentType.includes("application/json")) {
+          const json = await response.json();
+          const text = json?.choices?.[0]?.message?.content || json?.text || json?.reply || "";
+          if (text) {
+            onToken(text, text);
+            return text;
+          }
+        } else {
+          const raw = await response.text();
+          if (raw && raw.trim()) {
+            onToken(raw, raw);
+            return raw;
+          }
+        }
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") throw err;
+    }
+
+    // Reliable fallback via GET text endpoint (CORS enabled)
+    const recent = messages.slice(-6).map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`).join("\n");
+    const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || recent;
+    const prompt = messages.length > 1 ? recent : lastUser;
+    const params = new URLSearchParams({ model: activeModel, private: "true" });
+    if (systemPrompt && systemPrompt.trim()) {
+      params.set("system", systemPrompt.trim().slice(0, 600));
+    }
+    const getUrl = `https://text.pollinations.ai/${encodeURIComponent(prompt.slice(0, 1400))}?${params.toString()}`;
+    const fallbackRes = await fetch(getUrl, { signal });
+    if (!fallbackRes.ok) throw await extractHttpError(fallbackRes);
+    const fallbackText = await fallbackRes.text();
+    if (!fallbackText || !fallbackText.trim()) {
+      throw new Error("My AI Cloud returned an empty response. Please try again.");
+    }
+    onToken(fallbackText, fallbackText);
+    return fallbackText;
+  }
+
   async function streamChatResponse(options) {
     const { provider, model, customModel, customApiUrl, apiKeys, ollamaUrl, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress } = options;
     const chosenModel = (customModel && customModel.trim()) || model;
 
+    if (provider === "freecloud") {
+      return streamFreeCloudAI({ model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onStatus });
+    }
     if (provider === "custom") {
       return streamCustomApi({ endpoint: customApiUrl, model: chosenModel, messages, systemPrompt, temperature, signal, onToken });
     }
@@ -578,10 +677,54 @@
     return streamDemo({ messages, signal, onToken });
   }
 
+  async function fetchWebSearchContext(query, signal) {
+    const cleanQuery = String(query || "").trim().slice(0, 220);
+    if (!cleanQuery || window.location.protocol === "file:") return "";
+
+    const timeoutCtrl = new AbortController();
+    const timer = setTimeout(() => timeoutCtrl.abort(), 5000);
+    const onAbort = () => timeoutCtrl.abort();
+    if (signal) {
+      if (signal.aborted) timeoutCtrl.abort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    try {
+      const [wikiRes, ddgRes] = await Promise.allSettled([
+        fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&utf8=1&format=json&origin=*&srsearch=${encodeURIComponent(cleanQuery)}`,
+          { signal: timeoutCtrl.signal }
+        ).then((r) => (r.ok ? r.json() : null)),
+        fetch(
+          `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
+          { signal: timeoutCtrl.signal }
+        ).then((r) => (r.ok ? r.json() : null))
+      ]);
+
+      const snippets = [];
+      const ddg = ddgRes.status === "fulfilled" ? ddgRes.value : null;
+      if (ddg?.AbstractText) {
+        snippets.push(`- [Summary] ${ddg.Heading || cleanQuery}: ${ddg.AbstractText}`);
+      }
+      const wikiItems = wikiRes.status === "fulfilled" ? wikiRes.value?.query?.search || [] : [];
+      for (const item of wikiItems.slice(0, 3)) {
+        const plain = String(item.snippet || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        if (plain) snippets.push(`- [Wikipedia: ${item.title}] ${plain}`);
+      }
+      return snippets.join("\n");
+    } catch (_) {
+      return "";
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
+  }
+
   global.FreeChatProviders = {
     PROVIDER_CONFIG,
     DEFAULT_CUSTOM_API_URL,
     normalizeGeminiModel,
+    fetchWebSearchContext,
     streamChatResponse,
     fetchOllamaModels
   };

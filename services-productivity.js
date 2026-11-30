@@ -482,13 +482,14 @@
         let samples = 0;
         let aboveHits = 0;
         let belowHits = 0;
-        const yUp = Math.max(0, y - 5);
-        const yDn = Math.min(height - 1, y + 5);
+        const yOff = Math.max(5, Math.round(width * 0.0028));
+        const yUp = Math.max(0, y - yOff);
+        const yDn = Math.min(height - 1, y + yOff);
         for (let x = bestStart; x <= bestEnd; x += 3) {
           if (mask[rowOffset + x] || (y > 0 && mask[(y - 1) * width + x]) || (y + 1 < height && mask[(y + 1) * width + x])) {
             samples += 1;
-            if (mask[yUp * width + x] || mask[Math.max(0, y - 4) * width + x]) aboveHits += 1;
-            if (mask[yDn * width + x] || mask[Math.min(height - 1, y + 4) * width + x]) belowHits += 1;
+            if (mask[yUp * width + x] || mask[Math.max(0, y - (yOff - 1)) * width + x]) aboveHits += 1;
+            if (mask[yDn * width + x] || mask[Math.min(height - 1, y + (yOff - 1)) * width + x]) belowHits += 1;
           }
         }
         if (samples > 0 && (aboveHits / samples > 0.36 || belowHits / samples > 0.36)) {
@@ -653,7 +654,7 @@
       }
     }
 
-    if (Math.abs(bestAngle) < 0.12) return canvas;
+    if (Math.abs(bestAngle) < 0.25) return canvas;
 
     const out = document.createElement("canvas");
     out.width = canvas.width;
@@ -835,10 +836,10 @@
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (lum >= 218) {
+      if (lum >= 210) {
         d[i] = d[i + 1] = d[i + 2] = 255;
       } else {
-        const stretched = lum <= 60 ? 0 : Math.min(255, Math.round(((lum - 60) * 255) / 158));
+        const stretched = lum <= 80 ? 0 : Math.min(255, Math.round(((lum - 80) * 255) / 130));
         d[i] = d[i + 1] = d[i + 2] = stretched;
       }
     }
@@ -854,10 +855,24 @@
     const imgData = ctx.getImageData(0, 0, w, h);
     const d = imgData.data;
     const total = w * h;
-    const dark = new Uint8Array(total);
+    const rawDark = new Uint8Array(total);
     for (let i = 0, p = 0; i < d.length; i += 4, p += 1) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (lum < 185) dark[p] = 1;
+      if (lum < 195) rawDark[p] = 1;
+    }
+
+    // Bridge 1-2px photocopy dropout gaps horizontally & vertically so broken square checkboxes connect cleanly
+    const dark = new Uint8Array(rawDark);
+    for (let y = 2; y < h - 2; y += 1) {
+      const row = y * w;
+      for (let x = 2; x < w - 2; x += 1) {
+        const p = row + x;
+        if (!rawDark[p]) {
+          if ((rawDark[p - 1] && rawDark[p + 1]) || (rawDark[p - 2] && rawDark[p + 2]) || (rawDark[p - w] && rawDark[p + w]) || (rawDark[p - 2 * w] && rawDark[p + 2 * w])) {
+            dark[p] = 1;
+          }
+        }
+      }
     }
 
     const visited = new Uint8Array(total);
@@ -1641,16 +1656,21 @@
           }));
           blocks.push(...buildFreeLinesXml(freeLines, workingCanvas.width, usableWidthTwips, pageMask, workingCanvas.height, pageHeightTwips));
         } else {
-          // Scanned PDF: create ONE reusable Tesseract worker, render at crisp 3.0x DPI, extract checkboxes, and OCR cell-by-cell
+          // Scanned PDF: create ONE reusable Tesseract worker, render at native 300-DPI (4.2x) resolution, extract checkboxes, and OCR cell-by-cell
           if (!ocrWorker) {
             await loadExternalScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
             ocrWorker = await global.Tesseract.createWorker("eng");
+            const ocrParams = {
+              user_defined_dpi: "300",
+              preserve_interword_spaces: "1",
+            };
             if (global.Tesseract.PSM) {
-              await ocrWorker.setParameters({ tessedit_pageseg_mode: global.Tesseract.PSM.SINGLE_BLOCK });
+              ocrParams.tessedit_pageseg_mode = global.Tesseract.PSM.SINGLE_BLOCK;
             }
+            await ocrWorker.setParameters(ocrParams);
           }
 
-          const hiViewport = page.getViewport({ scale: 3.0 });
+          const hiViewport = page.getViewport({ scale: 4.2 });
           const hiCanvas = document.createElement("canvas");
           hiCanvas.width = Math.round(hiViewport.width);
           hiCanvas.height = Math.round(hiViewport.height);
@@ -1676,7 +1696,7 @@
             const cellLines = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => []));
 
             for (let r = 0; r < rowCount; r += 1) {
-              if (table.rowYs[r + 1] - table.rowYs[r] - 12 < 12) continue;
+              if (table.rowYs[r + 1] - table.rowYs[r] - 16 < 14) continue;
 
               let c = 0;
               while (c < colCount) {
@@ -1689,7 +1709,7 @@
                 }
                 const isMergedCont =
                   r > 0 &&
-                  !hasDarkHorizontalSegment(table.grid, table.rowYs[r], table.colXs[c] + 5, table.colXs[c + span] - 5, 0.35);
+                  !hasDarkHorizontalSegment(table.grid, table.rowYs[r], table.colXs[c] + 6, table.colXs[c + span] - 6, 0.35);
                 if (isMergedCont) {
                   c += span;
                   continue;
@@ -1697,18 +1717,18 @@
                 let rEnd = r + 1;
                 while (
                   rEnd < rowCount &&
-                  !hasDarkHorizontalSegment(table.grid, table.rowYs[rEnd], table.colXs[c] + 5, table.colXs[c + span] - 5, 0.35)
+                  !hasDarkHorizontalSegment(table.grid, table.rowYs[rEnd], table.colXs[c] + 6, table.colXs[c + span] - 6, 0.35)
                 ) {
                   rEnd += 1;
                 }
-                const ry0 = table.rowYs[r] + 6;
-                const ry1 = table.rowYs[rEnd] - 6;
-                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[rEnd], 9);
-                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[rEnd], 9);
-                const cx0 = leftEdge + 6;
-                const cx1 = rightEdge - 6;
-                if (ry1 - ry0 >= 12 && cx1 - cx0 >= 14 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 12)) {
-                  const cellScale = 2.2;
+                const ry0 = table.rowYs[r] + 8;
+                const ry1 = table.rowYs[rEnd] - 8;
+                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[rEnd], 11);
+                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[rEnd], 11);
+                const cx0 = leftEdge + 8;
+                const cx1 = rightEdge - 8;
+                if (ry1 - ry0 >= 14 && cx1 - cx0 >= 16 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 16)) {
+                  const cellScale = 1.35;
                   const cellPad = 24;
                   const crop = cropPaddedCanvas(workingCanvas, cx0, ry0, cx1, ry1, cellScale, cellPad);
                   const minBox = Math.round(workingCanvas.width * 0.0085 * cellScale);
@@ -1767,14 +1787,14 @@
           let cursorY = 0;
           const sortedTables = [...tables].sort((a, b) => a.yTop - b.yTop);
           for (const t of sortedTables) {
-            if (t.yTop - cursorY > 18) bands.push({ y0: cursorY, y1: t.yTop - 4 });
-            cursorY = Math.max(cursorY, t.yBottom + 4);
+            if (t.yTop - cursorY > 24) bands.push({ y0: cursorY, y1: t.yTop - 5 });
+            cursorY = Math.max(cursorY, t.yBottom + 5);
           }
-          if (workingCanvas.height - cursorY > 18) bands.push({ y0: cursorY, y1: workingCanvas.height });
+          if (workingCanvas.height - cursorY > 24) bands.push({ y0: cursorY, y1: workingCanvas.height });
 
           for (const band of bands) {
-            if (!hasInkInBox(pageMask, 10, band.y0, workingCanvas.width - 10, band.y1, 20)) continue;
-            const scale = 1.8;
+            if (!hasInkInBox(pageMask, 10, band.y0, workingCanvas.width - 10, band.y1, 24)) continue;
+            const scale = 1.25;
             const pad = 20;
             const crop = cropPaddedCanvas(workingCanvas, 0, band.y0, workingCanvas.width, band.y1, scale, pad);
             const minBox = Math.round(workingCanvas.width * 0.008 * scale);

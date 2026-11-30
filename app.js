@@ -11,6 +11,7 @@
     PROVIDER_CONFIG,
     DEFAULT_CUSTOM_API_URL,
     normalizeGeminiModel,
+    fetchWebSearchContext,
     streamChatResponse,
     fetchOllamaModels
   } = window.FreeChatProviders;
@@ -19,19 +20,19 @@
   const { useLazyModule } = window.ProductivityHooks;
 
   const TOOL_ROUTES = {
-    home: { script: "tools-home.js?v=19", component: "HomeDashboard" },
-    convert: { script: "tools-documents.js?v=19", component: "DocumentConverterPage" },
-    "merge-pdf": { script: "tools-documents.js?v=19", component: "PdfToolsPage" },
-    "split-pdf": { script: "tools-documents.js?v=19", component: "PdfToolsPage" },
-    "compress-pdf": { script: "tools-documents.js?v=19", component: "PdfToolsPage" },
-    ocr: { script: "tools-documents.js?v=19", component: "OcrToolPage" },
-    "video-downloader": { script: "tools-media.js?v=19", component: "MediaToolsPage" },
-    "audio-extractor": { script: "tools-media.js?v=19", component: "MediaToolsPage" },
-    "video-converter": { script: "tools-media.js?v=19", component: "MediaToolsPage" },
-    "video-compressor": { script: "tools-media.js?v=19", component: "MediaToolsPage" },
-    qr: { script: "tools-utilities.js?v=19", component: "QrGeneratorPage" },
-    password: { script: "tools-utilities.js?v=19", component: "PasswordGeneratorPage" },
-    json: { script: "tools-utilities.js?v=19", component: "JsonFormatterPage" }
+    home: { script: "tools-home.js?v=22", component: "HomeDashboard" },
+    convert: { script: "tools-documents.js?v=22", component: "DocumentConverterPage" },
+    "merge-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
+    "split-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
+    "compress-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
+    ocr: { script: "tools-documents.js?v=22", component: "OcrToolPage" },
+    "video-downloader": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
+    "audio-extractor": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
+    "video-converter": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
+    "video-compressor": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
+    qr: { script: "tools-utilities.js?v=22", component: "QrGeneratorPage" },
+    password: { script: "tools-utilities.js?v=22", component: "PasswordGeneratorPage" },
+    json: { script: "tools-utilities.js?v=22", component: "JsonFormatterPage" }
   };
 
   function readRouteFromHash() {
@@ -81,8 +82,8 @@
         temperature: 0.7
       }
     : {
-        provider: "webllm",
-        model: "SmolLM2-360M-Instruct-q4f16_1-MLC",
+        provider: "freecloud",
+        model: "openai",
         customModel: "",
         customApiUrl: "",
         apiKeys: { gemini: "", groq: "", openrouter: "" },
@@ -105,16 +106,30 @@
         merged.provider = "custom";
         merged.model = "default";
       } else if (merged.provider === "demo" && !DEFAULT_CUSTOM_API_URL) {
-        merged.provider = "webllm";
-        merged.model = "SmolLM2-360M-Instruct-q4f16_1-MLC";
+        merged.provider = "freecloud";
+        merged.model = "openai";
       }
       if (merged.provider === "custom" && !merged.customApiUrl) {
         if (DEFAULT_CUSTOM_API_URL) {
           merged.customApiUrl = DEFAULT_CUSTOM_API_URL;
         } else {
-          merged.provider = "webllm";
-          merged.model = "SmolLM2-360M-Instruct-q4f16_1-MLC";
+          merged.provider = "freecloud";
+          merged.model = "openai";
         }
+      }
+      if (
+        !DEFAULT_CUSTOM_API_URL &&
+        !localStorage.getItem("freechat_migrated_freecloud_v1") &&
+        (merged.provider === "webllm" || merged.provider === "custom") &&
+        !merged.customApiUrl &&
+        !merged.apiKeys?.gemini &&
+        !merged.apiKeys?.groq &&
+        !merged.apiKeys?.openrouter
+      ) {
+        merged.provider = "freecloud";
+        merged.model = "openai";
+        localStorage.setItem("freechat_migrated_freecloud_v1", "1");
+        localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(merged));
       }
       if (merged.provider === "gemini") {
         const nextModel = normalizeGeminiModel(merged.model);
@@ -250,12 +265,38 @@
         if (thinkingMode) {
           effectivePrompt += "\nThink carefully step-by-step before giving a clear final answer.";
         }
-        if (webSearchMode) {
-          effectivePrompt += "\nProvide thorough, well-structured, up-to-date factual context and clearly note any uncertainty.";
-        }
+
+        const cleanMessages = contextMessages
+          .filter(
+            (m) =>
+              m &&
+              (m.role === "user" ||
+                (m.role === "assistant" &&
+                  m.content &&
+                  !/^\*\*Error:\*\*/.test(m.content) &&
+                  m.content !== "_(Generation stopped)_" &&
+                  m.content !== "_(No response returned)_"))
+          )
+          .map((m) =>
+            m.role === "assistant"
+              ? { ...m, content: m.content.replace(/\n\n_\(Generation stopped\)_$/, "") }
+              : m
+          );
 
         let finalContent = "";
         try {
+          if (webSearchMode) {
+            const lastUserQuery = [...cleanMessages].reverse().find((m) => m.role === "user")?.content || "";
+            setStatusText("Searching web context...");
+            const searchCtx = await fetchWebSearchContext(lastUserQuery, controller.signal);
+            if (searchCtx) {
+              effectivePrompt += `\n\n[Live Web Context]\n${searchCtx}\n\nUse the web context above when relevant and clearly note any uncertainty.`;
+            } else {
+              effectivePrompt += "\nProvide thorough, well-structured, factual context and clearly note any uncertainty.";
+            }
+            setStatusText("Thinking...");
+          }
+
           await streamChatResponse({
             provider: settings.provider,
             model: settings.model,
@@ -263,7 +304,7 @@
             customApiUrl: settings.customApiUrl,
             apiKeys: settings.apiKeys,
             ollamaUrl: settings.ollamaUrl,
-            messages: contextMessages,
+            messages: cleanMessages,
             systemPrompt: effectivePrompt,
             temperature: Number(settings.temperature),
             signal: controller.signal,

@@ -85,6 +85,7 @@
                 value=${draft.provider}
                 onChange=${(e) => handleProviderChange(e.target.value)}
               >
+                <option value="freecloud">My AI Cloud (Free • Zero API Key)</option>
                 <option value="custom">My Own API (Cloudflare Worker / Custom Endpoint)</option>
                 <option value="webllm">In-Browser AI (WebGPU — Zero API Key)</option>
                 <option value="gemini">Google Gemini (Free API Key)</option>

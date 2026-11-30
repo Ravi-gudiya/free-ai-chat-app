@@ -5,6 +5,12 @@
   const { html, Icons } = global.AppUI;
 
   const PROVIDER_META = {
+    freecloud: {
+      icon: "Spark",
+      desc: "Instant shared Cloud AI that works right away for everyone with zero setup.",
+      speed: "⚡ Instant",
+      memory: "Free Cloud"
+    },
     custom: {
       icon: "Bolt",
       desc: "Your personal backend endpoint for instant zero-setup replies.",
@@ -56,6 +62,16 @@
     return entry ? entry.label : activeId;
   }
 
+  function isProviderReady(providerConfig, settings) {
+    const p = settings.provider;
+    const cfg = providerConfig[p];
+    if (!cfg) return false;
+    if (p === "custom") return Boolean((settings.customApiUrl || "").trim());
+    if (cfg.requiresKey) return Boolean((settings.apiKeys && settings.apiKeys[p] || "").trim());
+    if (p === "webllm") return window.location.protocol !== "file:" && Boolean(navigator.gpu);
+    return true;
+  }
+
   function Header({
     sidebarCollapsed,
     theme,
@@ -70,6 +86,7 @@
     const modelLabel = getActiveModelLabel(providerConfig, settings);
     const meta = PROVIDER_META[settings.provider] || PROVIDER_META.webllm;
     const ProviderIcon = Icons[meta.icon] || Icons.Spark;
+    const ready = isProviderReady(providerConfig, settings);
 
     return html`
       <header className="topbar">
@@ -100,11 +117,11 @@
             type="button"
             className="model-trigger"
             onClick=${onOpenModelSelector}
-            title="Switch AI model"
+            title=${ready ? "Switch AI model" : "AI provider needs setup — click to configure"}
           >
-            <span className="model-trigger-dot" />
+            <span className=${`model-trigger-dot${ready ? "" : " warn"}`} />
             <${ProviderIcon} size=${14} />
-            <span className="model-trigger-name">${cfg.name} · ${modelLabel}</span>
+            <span className="model-trigger-name">${cfg.name} · ${modelLabel}${ready ? "" : " (Setup needed)"}</span>
             <${Icons.Chevron} size=${14} />
           </button>
         </div>
@@ -205,7 +222,9 @@
                   <div className="model-card-desc">${meta.desc}</div>
                   <div className="model-card-badges">
                     <span className="metric-pill">${meta.memory}</span>
-                    <span className="metric-pill">${cfg.badge}</span>
+                    ${cfg.badge &&
+                    cfg.badge.toLowerCase() !== meta.memory.toLowerCase() &&
+                    html`<span className="metric-pill">${cfg.badge}</span>`}
                   </div>
                 </button>
               `;

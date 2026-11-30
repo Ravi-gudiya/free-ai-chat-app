@@ -6,16 +6,16 @@
   const { html, Icons } = global.AppUI;
 
   const QUICK_PROMPTS = [
-    { label: "Generate Code", icon: "Code", prompt: "Write a clean, reusable debounce utility function in TypeScript with usage examples." },
-    { label: "Create Website", icon: "Globe", prompt: "Design a sleek landing page hero section with modern CSS layout and subtle hover transitions." },
-    { label: "Summarize", icon: "Chat", prompt: "Summarize the key principles of clean system architecture in 5 concise bullet points." },
-    { label: "Translate", icon: "Spark", prompt: "Translate 'Welcome! How can I help you build today?' into Telugu and Hindi with pronunciation." },
-    { label: "Debug", icon: "Terminal", prompt: "Help me systematically debug an async race condition in a JavaScript fetch workflow." },
-    { label: "Explain", icon: "Brain", prompt: "Explain how attention mechanisms work in transformers using an intuitive everyday analogy." },
-    { label: "Brainstorm", icon: "Bolt", prompt: "Brainstorm 5 high-impact micro-SaaS product ideas a solo developer can ship in a weekend." },
-    { label: "Write Email", icon: "Edit", prompt: "Draft a crisp, persuasive product launch announcement email for early beta users." },
-    { label: "Generate SQL", icon: "Cpu", prompt: "Write an optimized PostgreSQL query to get monthly active users with 7-day retention." },
-    { label: "Create Image", icon: "Image", prompt: "Write a detailed prompt and clean SVG illustration code for a futuristic dark-mode dashboard icon." }
+    { label: "Generate Code", icon: "Code", cat: "Coding", prompt: "Write a clean, reusable debounce utility function in TypeScript with usage examples." },
+    { label: "Create Website", icon: "Globe", cat: "Coding", prompt: "Design a sleek landing page hero section with modern CSS layout and subtle hover transitions." },
+    { label: "Summarize", icon: "Chat", cat: "Research", prompt: "Summarize the key principles of clean system architecture in 5 concise bullet points." },
+    { label: "Translate", icon: "Spark", cat: "Writing", prompt: "Translate 'Welcome! How can I help you build today?' into Telugu and Hindi with pronunciation." },
+    { label: "Debug", icon: "Terminal", cat: "Debugging", prompt: "Help me systematically debug an async race condition in a JavaScript fetch workflow." },
+    { label: "Explain", icon: "Brain", cat: "Learning", prompt: "Explain how attention mechanisms work in transformers using an intuitive everyday analogy." },
+    { label: "Brainstorm", icon: "Bolt", cat: "Research", prompt: "Brainstorm 5 high-impact micro-SaaS product ideas a solo developer can ship in a weekend." },
+    { label: "Write Email", icon: "Edit", cat: "Writing", prompt: "Draft a crisp, persuasive product launch announcement email for early beta users." },
+    { label: "Generate SQL", icon: "Cpu", cat: "Coding", prompt: "Write an optimized PostgreSQL query to get monthly active users with 7-day retention." },
+    { label: "Create Image", icon: "Image", cat: "Images", prompt: "Write a detailed prompt and clean SVG illustration code for a futuristic dark-mode dashboard icon." }
   ];
 
   const CAPABILITIES = ["Coding", "Writing", "Research", "Images", "Learning", "Debugging"];
@@ -29,15 +29,17 @@
 
   function HeroEmptyState({ onPickPrompt }) {
     const [filterText, setFilterText] = useState("");
+    const [activeCategory, setActiveCategory] = useState("");
     const greeting = useMemo(() => getGreeting(), []);
 
     const visiblePrompts = useMemo(() => {
       const q = filterText.trim().toLowerCase();
-      if (!q) return QUICK_PROMPTS;
-      return QUICK_PROMPTS.filter(
-        (p) => p.label.toLowerCase().includes(q) || p.prompt.toLowerCase().includes(q)
-      );
-    }, [filterText]);
+      return QUICK_PROMPTS.filter((p) => {
+        if (activeCategory && p.cat !== activeCategory) return false;
+        if (!q) return true;
+        return p.label.toLowerCase().includes(q) || p.prompt.toLowerCase().includes(q);
+      });
+    }, [filterText, activeCategory]);
 
     return html`
       <div className="hero-wrap">
@@ -63,7 +65,16 @@
 
         <div className="capability-strip">
           ${CAPABILITIES.map(
-            (cap) => html`<span key=${cap} className="capability-tag">${cap}</span>`
+            (cap) => html`
+              <button
+                key=${cap}
+                type="button"
+                className=${`capability-tag${activeCategory === cap ? " active" : ""}`}
+                onClick=${() => setActiveCategory((prev) => (prev === cap ? "" : cap))}
+              >
+                ${cap}
+              </button>
+            `
           )}
         </div>
 
@@ -259,10 +270,12 @@
     };
 
     const insertImagePrompt = () => {
-      const prefix = promptText.trim()
-        ? promptText
-        : "Create a detailed visual concept and clean SVG graphic for: ";
-      onPromptChange(prefix);
+      const template = "Create a detailed visual concept and clean SVG graphic for: ";
+      if (!promptText.trim()) {
+        onPromptChange(template);
+      } else if (!promptText.startsWith(template)) {
+        onPromptChange(`${template}${promptText}`);
+      }
       textareaRef.current?.focus();
     };
 

@@ -570,6 +570,11 @@ select {
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
 }
 
+.model-trigger-dot.warn {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
+}
+
 .model-trigger-name {
   max-width: 220px;
   overflow: hidden;
@@ -628,6 +633,8 @@ select {
 .model-popover {
   width: 100%;
   max-width: 680px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -637,10 +644,15 @@ select {
 }
 
 .model-popover-head {
+  position: sticky;
+  top: -20px;
+  z-index: 2;
+  background: var(--bg-elevated);
+  padding: 6px 0 14px;
+  margin: -6px 0 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
 }
 
 .model-popover-head h3 {
@@ -923,6 +935,19 @@ select {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+
+.capability-tag:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.capability-tag.active {
+  border-color: rgba(124, 58, 237, 0.6);
+  background: rgba(124, 58, 237, 0.14);
+  color: var(--text);
 }
 
 .quick-prompts-section {
