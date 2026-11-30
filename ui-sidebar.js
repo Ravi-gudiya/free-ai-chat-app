@@ -5,6 +5,40 @@
   const { useState, useEffect, useMemo } = React;
   const { html, Icons } = global.AppUI;
 
+  const NAV_SECTIONS = [
+    {
+      title: "AI",
+      items: [{ route: "ai-chat", label: "AI Chat", icon: "Spark" }]
+    },
+    {
+      title: "Document Tools",
+      items: [
+        { route: "convert", label: "Convert Documents", icon: "FileText" },
+        { route: "merge-pdf", label: "Merge PDF", icon: "Layers" },
+        { route: "split-pdf", label: "Split PDF", icon: "Scissors" },
+        { route: "compress-pdf", label: "Compress PDF", icon: "Compress" },
+        { route: "ocr", label: "OCR (Image to Text)", icon: "Scan" }
+      ]
+    },
+    {
+      title: "Media Tools",
+      items: [
+        { route: "video-downloader", label: "Video Downloader", icon: "Film" },
+        { route: "audio-extractor", label: "Audio Extractor", icon: "Music" },
+        { route: "video-converter", label: "Video Converter", icon: "Sliders" },
+        { route: "video-compressor", label: "Video Compressor", icon: "Compress" }
+      ]
+    },
+    {
+      title: "Utilities",
+      items: [
+        { route: "qr", label: "QR Generator", icon: "QrCode" },
+        { route: "password", label: "Password Generator", icon: "Key" },
+        { route: "json", label: "JSON Formatter", icon: "Braces" }
+      ]
+    }
+  ];
+
   function formatTimestamp(ts) {
     if (!ts) return "Just now";
     const diff = Date.now() - ts;
@@ -41,9 +75,12 @@
   function Sidebar({
     chats,
     activeChatId,
+    activeRoute,
     collapsed,
     searchQuery,
     isGenerating,
+    onNavigate,
+    onOpenSettings,
     onSearchChange,
     onNewChat,
     onSelectChat,
@@ -59,6 +96,20 @@
     const [menuState, setMenuState] = useState(null);
     const [renamingId, setRenamingId] = useState(null);
     const [renameDraft, setRenameDraft] = useState("");
+    const [openSections, setOpenSections] = useState({
+      AI: true,
+      "Document Tools": true,
+      "Media Tools": false,
+      Utilities: false
+    });
+
+    useEffect(() => {
+      for (const sec of NAV_SECTIONS) {
+        if (sec.items.some((i) => i.route === activeRoute)) {
+          setOpenSections((prev) => ({ ...prev, [sec.title]: true }));
+        }
+      }
+    }, [activeRoute]);
 
     useEffect(() => {
       if (!menuState) return;
@@ -105,7 +156,7 @@
 
     return html`
       <div className=${`sidebar-scrim${collapsed ? "" : " open"}`} onClick=${onCloseMobile} />
-      <aside className=${`sidebar${collapsed ? " collapsed" : ""}`} aria-label="Conversations">
+      <aside className=${`sidebar${collapsed ? " collapsed" : ""}`} aria-label="Navigation & Conversations">
         <div className="sidebar-inner">
           <div className="sidebar-top">
             <div className="sidebar-brand-row">
@@ -127,14 +178,72 @@
             <button
               type="button"
               className="new-chat-btn"
-              onClick=${onNewChat}
+              onClick=${() => {
+                onNavigate("ai-chat");
+                onNewChat();
+              }}
               disabled=${isGenerating}
             >
               <${Icons.Plus} size=${16} />
               <span>New Chat</span>
             </button>
+          </div>
 
-            <div className="sidebar-search-wrap">
+          <div className="sidebar-scroll">
+            <div className="nav-menu">
+              <button
+                type="button"
+                className=${`nav-item${activeRoute === "home" ? " active" : ""}`}
+                onClick=${() => onNavigate("home")}
+              >
+                <${Icons.Home} size=${15} />
+                <span>Home</span>
+              </button>
+
+              ${NAV_SECTIONS.map((sec) => {
+                const isOpen = openSections[sec.title];
+                return html`
+                  <div key=${sec.title} className="nav-section">
+                    <button
+                      type="button"
+                      className="nav-section-toggle"
+                      onClick=${() => setOpenSections((prev) => ({ ...prev, [sec.title]: !prev[sec.title] }))}
+                    >
+                      <span>${sec.title}</span>
+                      <span className=${`nav-chevron${isOpen ? " open" : ""}`}><${Icons.Chevron} size=${12} /></span>
+                    </button>
+                    ${isOpen &&
+                    html`
+                      <div className="nav-section-items">
+                        ${sec.items.map((item) => {
+                          const IconComp = Icons[item.icon] || Icons.Spark;
+                          return html`
+                            <button
+                              key=${item.route}
+                              type="button"
+                              className=${`nav-item${activeRoute === item.route ? " active" : ""}`}
+                              onClick=${() => onNavigate(item.route)}
+                            >
+                              <${IconComp} size=${14} />
+                              <span>${item.label}</span>
+                            </button>
+                          `;
+                        })}
+                      </div>
+                    `}
+                  </div>
+                `;
+              })}
+
+              <button type="button" className="nav-item" onClick=${onOpenSettings}>
+                <${Icons.Settings} size=${15} />
+                <span>Settings</span>
+              </button>
+            </div>
+
+            <div className="sidebar-divider" />
+
+            <div className="sidebar-search-wrap" style=${{ marginBottom: "10px" }}>
               <span className="sidebar-search-icon"><${Icons.Search} size=${14} /></span>
               <input
                 type="search"
@@ -145,9 +254,7 @@
                 aria-label="Search conversations"
               />
             </div>
-          </div>
 
-          <div className="sidebar-scroll">
             ${grouped.length === 0
               ? html`
                   <div className="sidebar-empty">
@@ -159,7 +266,7 @@
                     <div key=${label} className="chat-group">
                       <div className="chat-group-label">${label}</div>
                       ${items.map((chat) => {
-                        const isActive = chat.id === activeChatId;
+                        const isActive = activeRoute === "ai-chat" && chat.id === activeChatId;
                         const isRenaming = renamingId === chat.id;
                         return html`
                           <div
@@ -167,11 +274,16 @@
                             className=${`chat-card${isActive ? " active" : ""}${chat.pinned ? " pinned" : ""}`}
                             role="button"
                             tabIndex="0"
-                            onClick=${() => !isRenaming && onSelectChat(chat.id)}
+                            onClick=${() => {
+                              if (isRenaming) return;
+                              onNavigate("ai-chat");
+                              onSelectChat(chat.id);
+                            }}
                             onContextMenu=${(e) => openContextMenu(e, chat)}
                             onKeyDown=${(e) => {
                               if ((e.key === "Enter" || e.key === " ") && !isRenaming) {
                                 e.preventDefault();
+                                onNavigate("ai-chat");
                                 onSelectChat(chat.id);
                               }
                             }}

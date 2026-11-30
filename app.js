@@ -16,6 +16,44 @@
   } = window.FreeChatProviders;
 
   const { Sidebar, Header, ModelSelectorModal, HeroEmptyState, ChatFeed, Composer, SettingsModal } = window.AppComponents;
+  const { useLazyModule } = window.ProductivityHooks;
+
+  const TOOL_ROUTES = {
+    home: { script: "tools-home.js?v=13", component: "HomeDashboard" },
+    convert: { script: "tools-documents.js?v=13", component: "DocumentConverterPage" },
+    "merge-pdf": { script: "tools-documents.js?v=13", component: "PdfToolsPage" },
+    "split-pdf": { script: "tools-documents.js?v=13", component: "PdfToolsPage" },
+    "compress-pdf": { script: "tools-documents.js?v=13", component: "PdfToolsPage" },
+    ocr: { script: "tools-documents.js?v=13", component: "OcrToolPage" },
+    "video-downloader": { script: "tools-media.js?v=13", component: "MediaToolsPage" },
+    "audio-extractor": { script: "tools-media.js?v=13", component: "MediaToolsPage" },
+    "video-converter": { script: "tools-media.js?v=13", component: "MediaToolsPage" },
+    "video-compressor": { script: "tools-media.js?v=13", component: "MediaToolsPage" },
+    qr: { script: "tools-utilities.js?v=13", component: "QrGeneratorPage" },
+    password: { script: "tools-utilities.js?v=13", component: "PasswordGeneratorPage" },
+    json: { script: "tools-utilities.js?v=13", component: "JsonFormatterPage" }
+  };
+
+  function readRouteFromHash() {
+    const raw = (window.location.hash || "").replace(/^#\/?/, "").trim();
+    if (raw && TOOL_ROUTES[raw]) return raw;
+    return "ai-chat";
+  }
+
+  function LazyToolView({ route, chatsCount, onNavigate }) {
+    const cfg = TOOL_ROUTES[route];
+    const { ready, error } = useLazyModule(
+      cfg.component,
+      cfg.script,
+      () => Boolean(window.AppToolPages && window.AppToolPages[cfg.component])
+    );
+
+    if (error) return html`<div className="tool-page"><div className="tool-alert error">${error}</div></div>`;
+    if (!ready) return html`<div className="tool-page"><div className="tool-card">Loading tool module...</div></div>`;
+
+    const Comp = window.AppToolPages[cfg.component];
+    return html`<${Comp} mode=${route} chatsCount=${chatsCount} onNavigate=${onNavigate} />`;
+  }
 
   const STORAGE_KEYS = {
     chats: "freechat_chats_v1",
@@ -120,6 +158,7 @@
   function App() {
     const [chats, setChats] = useState(loadChats);
     const [activeChatId, setActiveChatId] = useState(() => loadChats()[0]?.id || null);
+    const [activeRoute, setActiveRoute] = useState(readRouteFromHash);
     const [settings, setSettings] = useState(loadSettings);
     const [theme, setTheme] = useState(() => localStorage.getItem(STORAGE_KEYS.theme) || "dark");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth <= 900);
@@ -151,6 +190,18 @@
     useEffect(() => {
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     }, [settings]);
+
+    useEffect(() => {
+      const onHashChange = () => setActiveRoute(readRouteFromHash());
+      window.addEventListener("hashchange", onHashChange);
+      return () => window.removeEventListener("hashchange", onHashChange);
+    }, []);
+
+    const navigateTo = useCallback((route) => {
+      setActiveRoute(route);
+      window.location.hash = route === "ai-chat" ? "#/chat" : `#/${route}`;
+      if (window.innerWidth <= 900) setSidebarCollapsed(true);
+    }, []);
 
     const activeChat = useMemo(
       () => chats.find((c) => c.id === activeChatId) || null,
@@ -354,9 +405,12 @@
         <${Sidebar}
           chats=${chats}
           activeChatId=${activeChatId}
+          activeRoute=${activeRoute}
           collapsed=${sidebarCollapsed}
           searchQuery=${searchQuery}
           isGenerating=${isGenerating}
+          onNavigate=${navigateTo}
+          onOpenSettings=${() => setSettingsOpen(true)}
           onSearchChange=${setSearchQuery}
           onNewChat=${createNewChat}
           onSelectChat=${(id) => {
@@ -408,7 +462,9 @@
           `}
 
           <section ref=${viewportRef} className="chat-viewport" aria-live="polite">
-            ${!activeChat || activeChat.messages.length === 0
+            ${activeRoute !== "ai-chat"
+              ? html`<${LazyToolView} route=${activeRoute} chatsCount=${chats.length} onNavigate=${navigateTo} />`
+              : !activeChat || activeChat.messages.length === 0
               ? html`<${HeroEmptyState} onPickPrompt=${(p) => handleSend(p)} />`
               : html`
                   <${ChatFeed}
@@ -422,20 +478,23 @@
                 `}
           </section>
 
-          <${Composer}
-            promptText=${promptText}
-            attachment=${attachment}
-            isGenerating=${isGenerating}
-            thinkingMode=${thinkingMode}
-            webSearchMode=${webSearchMode}
-            onPromptChange=${setPromptText}
-            onAttachFile=${setAttachment}
-            onRemoveAttachment=${() => setAttachment(null)}
-            onToggleThinking=${() => setThinkingMode((v) => !v)}
-            onToggleWebSearch=${() => setWebSearchMode((v) => !v)}
-            onSend=${() => handleSend()}
-            onStop=${() => abortRef.current && abortRef.current.abort()}
-          />
+          ${activeRoute === "ai-chat" &&
+          html`
+            <${Composer}
+              promptText=${promptText}
+              attachment=${attachment}
+              isGenerating=${isGenerating}
+              thinkingMode=${thinkingMode}
+              webSearchMode=${webSearchMode}
+              onPromptChange=${setPromptText}
+              onAttachFile=${setAttachment}
+              onRemoveAttachment=${() => setAttachment(null)}
+              onToggleThinking=${() => setThinkingMode((v) => !v)}
+              onToggleWebSearch=${() => setWebSearchMode((v) => !v)}
+              onSend=${() => handleSend()}
+              onStop=${() => abortRef.current && abortRef.current.abort()}
+            />
+          `}
         </main>
 
         <${ModelSelectorModal}
