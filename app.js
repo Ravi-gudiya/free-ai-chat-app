@@ -19,19 +19,19 @@
   const { useLazyModule } = window.ProductivityHooks;
 
   const TOOL_ROUTES = {
-    home: { script: "tools-home.js?v=14", component: "HomeDashboard" },
-    convert: { script: "tools-documents.js?v=14", component: "DocumentConverterPage" },
-    "merge-pdf": { script: "tools-documents.js?v=14", component: "PdfToolsPage" },
-    "split-pdf": { script: "tools-documents.js?v=14", component: "PdfToolsPage" },
-    "compress-pdf": { script: "tools-documents.js?v=14", component: "PdfToolsPage" },
-    ocr: { script: "tools-documents.js?v=14", component: "OcrToolPage" },
-    "video-downloader": { script: "tools-media.js?v=14", component: "MediaToolsPage" },
-    "audio-extractor": { script: "tools-media.js?v=14", component: "MediaToolsPage" },
-    "video-converter": { script: "tools-media.js?v=14", component: "MediaToolsPage" },
-    "video-compressor": { script: "tools-media.js?v=14", component: "MediaToolsPage" },
-    qr: { script: "tools-utilities.js?v=14", component: "QrGeneratorPage" },
-    password: { script: "tools-utilities.js?v=14", component: "PasswordGeneratorPage" },
-    json: { script: "tools-utilities.js?v=14", component: "JsonFormatterPage" }
+    home: { script: "tools-home.js?v=15", component: "HomeDashboard" },
+    convert: { script: "tools-documents.js?v=15", component: "DocumentConverterPage" },
+    "merge-pdf": { script: "tools-documents.js?v=15", component: "PdfToolsPage" },
+    "split-pdf": { script: "tools-documents.js?v=15", component: "PdfToolsPage" },
+    "compress-pdf": { script: "tools-documents.js?v=15", component: "PdfToolsPage" },
+    ocr: { script: "tools-documents.js?v=15", component: "OcrToolPage" },
+    "video-downloader": { script: "tools-media.js?v=15", component: "MediaToolsPage" },
+    "audio-extractor": { script: "tools-media.js?v=15", component: "MediaToolsPage" },
+    "video-converter": { script: "tools-media.js?v=15", component: "MediaToolsPage" },
+    "video-compressor": { script: "tools-media.js?v=15", component: "MediaToolsPage" },
+    qr: { script: "tools-utilities.js?v=15", component: "QrGeneratorPage" },
+    password: { script: "tools-utilities.js?v=15", component: "PasswordGeneratorPage" },
+    json: { script: "tools-utilities.js?v=15", component: "JsonFormatterPage" }
   };
 
   function readRouteFromHash() {

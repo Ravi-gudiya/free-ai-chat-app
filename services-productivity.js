@@ -424,9 +424,9 @@
     const raw = [];
     const minSpan = Math.round(width * 0.28);
     // Allow gaps up to 36px so center fold creases do not break table rows in half,
-    // while requiring >= 56% solid dark density and an unbroken line segment to reject text lines.
+    // while requiring >= 56% solid dark density, unbroken horizontal runs, and thin vertical profile (rejects text lines).
     const maxGap = Math.max(24, Math.round(width * 0.032));
-    const minSolidRun = Math.max(32, Math.round(width * 0.035));
+    const minSolidRun = Math.max(22, Math.round(width * 0.02));
 
     for (let y = 0; y < height; y += 1) {
       const rowOffset = y * width;
@@ -454,7 +454,7 @@
           }
           runEnd = x;
           runDark += 1;
-          solidRun = gap <= 3 ? solidRun + 1 : 1;
+          solidRun = gap <= 1 ? solidRun + 1 : 1;
           if (solidRun > runBestSolid) runBestSolid = solidRun;
           gap = 0;
         } else if (runStart !== -1) {
@@ -478,6 +478,22 @@
       }
       const span = bestEnd - bestStart;
       if (span >= minSpan && bestDark / span >= 0.56 && bestSolid >= minSolidRun) {
+        // Reject printed text rows: letters extend +/-5px vertically, whereas a thin horizontal border is clear above & below
+        let samples = 0;
+        let aboveHits = 0;
+        let belowHits = 0;
+        const yUp = Math.max(0, y - 5);
+        const yDn = Math.min(height - 1, y + 5);
+        for (let x = bestStart; x <= bestEnd; x += 3) {
+          if (mask[rowOffset + x] || (y > 0 && mask[(y - 1) * width + x]) || (y + 1 < height && mask[(y + 1) * width + x])) {
+            samples += 1;
+            if (mask[yUp * width + x] || mask[Math.max(0, y - 4) * width + x]) aboveHits += 1;
+            if (mask[yDn * width + x] || mask[Math.min(height - 1, y + 4) * width + x]) belowHits += 1;
+          }
+        }
+        if (samples > 0 && (aboveHits / samples > 0.36 || belowHits / samples > 0.36)) {
+          continue;
+        }
         raw.push({ y, xMin: bestStart, xMax: bestEnd });
       }
     }
@@ -530,8 +546,9 @@
     const len = ey - sy;
     if (len < 6) return false;
     const { mask, width } = grid;
-    const xMin = Math.max(0, Math.round(x) - 3);
-    const xMax = Math.min(width - 1, Math.round(x) + 3);
+    const rx = refineVerticalEdgeX(grid, x, y0, y1, 8);
+    const xMin = Math.max(0, Math.round(rx) - 3);
+    const xMax = Math.min(width - 1, Math.round(rx) + 3);
     let hits = 0;
     let topHits = 0;
     let botHits = 0;
@@ -675,6 +692,17 @@
       if (next.y - prev.y <= 14 || (xOverlap > grid.width * 0.25 && sameLeftOrSubrow && sameRight && hasVerticalLink)) {
         cur.push(next);
       } else {
+        // If a stray horizontal fragment lies between two aligned table borders connected by vertical edges, skip it
+        const peek = hLines[i + 1];
+        const peekLeftOk = peek && Math.abs(prev.xMin - peek.xMin) <= grid.width * 0.16;
+        const peekRightOk = peek && Math.abs(prev.xMax - peek.xMax) <= grid.width * 0.14;
+        const peekLinked =
+          peek &&
+          peekLeftOk &&
+          peekRightOk &&
+          hasDarkVerticalSegment(grid, prev.xMin + 2, prev.y, peek.y, 0.45, 12) &&
+          hasDarkVerticalSegment(grid, prev.xMax - 2, prev.y, peek.y, 0.45, 12);
+        if (peekLinked) continue;
         if (cur.length >= 2) bands.push(cur);
         cur = [next];
       }
