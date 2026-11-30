@@ -925,7 +925,7 @@
         if (th) topHits += 1;
         if (bhHit) botHits += 1;
       }
-      if (topHits / bw < 0.62 || botHits / bw < 0.62) continue;
+      if (topHits / bw < 0.72 || botHits / bw < 0.72) continue;
 
       let leftHits = 0;
       let rightHits = 0;
@@ -940,7 +940,27 @@
         if (lh) leftHits += 1;
         if (rh) rightHits += 1;
       }
-      if (leftHits / bh < 0.62 || rightHits / bh < 0.62) continue;
+      if (leftHits / bh < 0.72 || rightHits / bh < 0.72) continue;
+
+      // Require all 4 square corners to contain ink (cleanly rejects curved letters O, D, G, C, B, 0)
+      const cWin = Math.max(3, Math.round(Math.min(bw, bh) * 0.22));
+      const cornerHasInk = (cx0, cy0, cx1, cy1) => {
+        for (let y = Math.max(by0, cy0); y <= Math.min(by1, cy1); y += 1) {
+          const rowOff = y * w;
+          for (let x = Math.max(bx0, cx0); x <= Math.min(bx1, cx1); x += 1) {
+            if (dark[rowOff + x]) return true;
+          }
+        }
+        return false;
+      };
+      if (
+        !cornerHasInk(bx0, by0, bx0 + cWin, by0 + cWin) ||
+        !cornerHasInk(bx1 - cWin, by0, bx1, by0 + cWin) ||
+        !cornerHasInk(bx0, by1 - cWin, bx0 + cWin, by1) ||
+        !cornerHasInk(bx1 - cWin, by1 - cWin, bx1, by1)
+      ) {
+        continue;
+      }
 
       const ix0 = bx0 + t + 1;
       const ix1 = bx1 - t - 1;
@@ -958,7 +978,7 @@
         }
       }
       const innerRatio = innerTotal > 0 ? innerDark / innerTotal : 0;
-      if (innerRatio > 0.55) continue;
+      if (innerRatio > 0.48) continue;
 
       boxes.push({
         x0: bx0,
@@ -967,7 +987,7 @@
         y1: by1,
         cx: (bx0 + bx1) / 2,
         cy: (by0 + by1) / 2,
-        char: innerRatio >= 0.1 ? "☑" : "☐",
+        char: innerRatio >= 0.16 ? "☑" : "☐",
         used: false,
       });
     }
@@ -983,8 +1003,8 @@
 
   function mergeLineWordsWithCheckboxes(words, lineBbox, boxes) {
     if (!boxes || !boxes.length) return words || [];
-    const ly0 = (lineBbox?.y0 || 0) - 10;
-    const ly1 = (lineBbox?.y1 || 0) + 10;
+    const ly0 = (lineBbox?.y0 || 0) - 14;
+    const ly1 = (lineBbox?.y1 || 0) + 14;
     const matched = [];
     for (const b of boxes) {
       if (!b.used && b.cy >= ly0 && b.cy <= ly1) {
@@ -1004,7 +1024,7 @@
       .replace(/\r/g, "")
       .replace(/\[\s*\]/g, "☐")
       .replace(/\[\s*[✓✔√v]\s*\]/gi, "☑")
-      .replace(/^([:;\[\]|lI]{1,2}|TC|L)\s+(?=(Have not been|Have been|The KYC|As the DSC))/gm, "☐ ")
+      .replace(/^(?:[:;\[\]|lIoOc(\)]{1,3}|TC|L)\s+(?=(?:Have not been|Have been|The KYC|As the DSC))/gm, "☐ ")
       .replace(/^[\|¦\[\]]+\s*/gm, "")
       .replace(/\s*[\|¦]+$/gm, "")
       .replace(/[ \t]{2,}/g, " ")
@@ -1644,9 +1664,7 @@
             const cellLines = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => []));
 
             for (let r = 0; r < rowCount; r += 1) {
-              const ry0 = table.rowYs[r] + 6;
-              const ry1 = table.rowYs[r + 1] - 6;
-              if (ry1 - ry0 < 12) continue;
+              if (table.rowYs[r + 1] - table.rowYs[r] - 12 < 12) continue;
 
               let c = 0;
               while (c < colCount) {
@@ -1657,13 +1675,29 @@
                 ) {
                   span += 1;
                 }
-                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[r + 1], 9);
-                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[r + 1], 9);
+                const isMergedCont =
+                  r > 0 &&
+                  !hasDarkHorizontalSegment(table.grid, table.rowYs[r], table.colXs[c] + 5, table.colXs[c + span] - 5, 0.35);
+                if (isMergedCont) {
+                  c += span;
+                  continue;
+                }
+                let rEnd = r + 1;
+                while (
+                  rEnd < rowCount &&
+                  !hasDarkHorizontalSegment(table.grid, table.rowYs[rEnd], table.colXs[c] + 5, table.colXs[c + span] - 5, 0.35)
+                ) {
+                  rEnd += 1;
+                }
+                const ry0 = table.rowYs[r] + 6;
+                const ry1 = table.rowYs[rEnd] - 6;
+                const leftEdge = refineVerticalEdgeX(table.grid, table.colXs[c], table.rowYs[r], table.rowYs[rEnd], 9);
+                const rightEdge = refineVerticalEdgeX(table.grid, table.colXs[c + span], table.rowYs[r], table.rowYs[rEnd], 9);
                 const cx0 = leftEdge + 6;
                 const cx1 = rightEdge - 6;
-                if (cx1 - cx0 >= 14 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 12)) {
+                if (ry1 - ry0 >= 12 && cx1 - cx0 >= 14 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 12)) {
                   const cellScale = 2.2;
-                  const cellPad = 22;
+                  const cellPad = 24;
                   const crop = cropPaddedCanvas(workingCanvas, cx0, ry0, cx1, ry1, cellScale, cellPad);
                   const minBox = Math.round(workingCanvas.width * 0.0085 * cellScale);
                   const maxBox = Math.round(workingCanvas.width * 0.034 * cellScale);
