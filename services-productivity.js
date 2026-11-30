@@ -424,8 +424,9 @@
     const raw = [];
     const minSpan = Math.round(width * 0.28);
     // Allow gaps up to 36px so center fold creases do not break table rows in half,
-    // while requiring >= 56% solid dark density across the span to reject dotted "....." lines.
+    // while requiring >= 56% solid dark density and an unbroken line segment to reject text lines.
     const maxGap = Math.max(24, Math.round(width * 0.032));
+    const minSolidRun = Math.max(32, Math.round(width * 0.035));
 
     for (let y = 0; y < height; y += 1) {
       const rowOffset = y * width;
@@ -433,9 +434,12 @@
       let runEnd = -1;
       let runDark = 0;
       let gap = 0;
+      let solidRun = 0;
+      let runBestSolid = 0;
       let bestStart = 0;
       let bestEnd = 0;
       let bestDark = 0;
+      let bestSolid = 0;
       for (let x = 0; x < width; x += 1) {
         const hit =
           mask[rowOffset + x] ||
@@ -445,9 +449,13 @@
           if (runStart === -1) {
             runStart = x;
             runDark = 0;
+            solidRun = 0;
+            runBestSolid = 0;
           }
           runEnd = x;
           runDark += 1;
+          solidRun = gap <= 3 ? solidRun + 1 : 1;
+          if (solidRun > runBestSolid) runBestSolid = solidRun;
           gap = 0;
         } else if (runStart !== -1) {
           gap += 1;
@@ -456,6 +464,7 @@
               bestStart = runStart;
               bestEnd = runEnd;
               bestDark = runDark;
+              bestSolid = runBestSolid;
             }
             runStart = -1;
           }
@@ -465,9 +474,10 @@
         bestStart = runStart;
         bestEnd = runEnd;
         bestDark = runDark;
+        bestSolid = runBestSolid;
       }
       const span = bestEnd - bestStart;
-      if (span >= minSpan && bestDark / span >= 0.56) {
+      if (span >= minSpan && bestDark / span >= 0.56 && bestSolid >= minSolidRun) {
         raw.push({ y, xMin: bestStart, xMax: bestEnd });
       }
     }
@@ -569,6 +579,77 @@
     return bestHits / len >= 0.55 ? bestX : approxX;
   }
 
+  function deskewCanvas(canvas) {
+    const scale = Math.min(1, 760 / Math.max(1, canvas.width));
+    const sw = Math.max(80, Math.round(canvas.width * scale));
+    const sh = Math.max(80, Math.round(canvas.height * scale));
+    const small = document.createElement("canvas");
+    small.width = sw;
+    small.height = sh;
+    const sctx = small.getContext("2d");
+    sctx.fillStyle = "#ffffff";
+    sctx.fillRect(0, 0, sw, sh);
+    sctx.drawImage(canvas, 0, 0, sw, sh);
+    const data = sctx.getImageData(0, 0, sw, sh).data;
+
+    const pts = [];
+    for (let y = 10; y < sh - 10; y += 2) {
+      const row = y * sw;
+      for (let x = 10; x < sw - 10; x += 2) {
+        const idx = (row + x) * 4;
+        const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (lum < 195) pts.push([x - sw / 2, y - sh / 2]);
+      }
+    }
+    if (pts.length < 200) return canvas;
+
+    function scoreAngle(deg) {
+      const rad = (deg * Math.PI) / 180;
+      const s = Math.sin(rad);
+      const c = Math.cos(rad);
+      const bins = new Int32Array(sh);
+      const halfH = sh / 2;
+      for (let i = 0; i < pts.length; i += 1) {
+        const py = Math.round(pts[i][0] * s + pts[i][1] * c + halfH);
+        if (py >= 0 && py < sh) bins[py] += 1;
+      }
+      let energy = 0;
+      for (let y = 0; y < sh; y += 1) energy += bins[y] * bins[y];
+      return energy;
+    }
+
+    let bestAngle = 0;
+    let bestScore = -1;
+    for (let a = -3.0; a <= 3.001; a += 0.25) {
+      const sc = scoreAngle(a);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestAngle = a;
+      }
+    }
+    const base = bestAngle;
+    for (let a = base - 0.25; a <= base + 0.251; a += 0.05) {
+      const sc = scoreAngle(a);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestAngle = a;
+      }
+    }
+
+    if (Math.abs(bestAngle) < 0.12) return canvas;
+
+    const out = document.createElement("canvas");
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const octx = out.getContext("2d");
+    octx.fillStyle = "#ffffff";
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.translate(out.width / 2, out.height / 2);
+    octx.rotate((bestAngle * Math.PI) / 180);
+    octx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+    return out;
+  }
+
   function detectTablesFromCanvas(canvas) {
     // Use softer luminance (< 202) so thin gray scanned table lines are captured cleanly
     const grid = buildDarkMask(canvas, 202);
@@ -602,13 +683,50 @@
 
     const tables = [];
     for (const band of bands) {
-      const yTop = band[0].y;
-      const yBottom = band[band.length - 1].y;
+      let yTop = band[0].y;
+      let yBottom = band[band.length - 1].y;
       if (yBottom - yTop < 40) continue;
       const xLeft = Math.min(...band.map((l) => l.xMin));
       const xRight = Math.max(...band.map((l) => l.xMax));
 
-      // Require real outer left & outer right vertical borders (tol=12 handles slight ~1° scan tilt)
+      let rowYs = clusterCoords(band.map((l) => l.y), 10);
+
+      // Trim any leading/trailing horizontal lines that do not actually belong inside outer left+right borders
+      while (
+        rowYs.length >= 2 &&
+        (!hasDarkVerticalSegment(grid, xLeft, rowYs[0] + 3, rowYs[1] - 3, 0.45, 10) ||
+          !hasDarkVerticalSegment(grid, xRight, rowYs[0] + 3, rowYs[1] - 3, 0.45, 10))
+      ) {
+        rowYs.shift();
+      }
+      while (
+        rowYs.length >= 2 &&
+        (!hasDarkVerticalSegment(grid, xLeft, rowYs[rowYs.length - 2] + 3, rowYs[rowYs.length - 1] - 3, 0.45, 10) ||
+          !hasDarkVerticalSegment(grid, xRight, rowYs[rowYs.length - 2] + 3, rowYs[rowYs.length - 1] - 3, 0.45, 10))
+      ) {
+        rowYs.pop();
+      }
+      if (rowYs.length < 2) continue;
+
+      // Drop accidental thin blank slit rows (< 16px tall with zero ink inside)
+      const cleanedRows = [rowYs[0]];
+      for (let i = 1; i < rowYs.length; i += 1) {
+        const prevY = cleanedRows[cleanedRows.length - 1];
+        const nextY = rowYs[i];
+        if (nextY - prevY < 16 && !hasInkInBox(grid, xLeft + 10, prevY + 2, xRight - 10, nextY - 2, 12)) {
+          if (i === rowYs.length - 1) cleanedRows[cleanedRows.length - 1] = nextY;
+          continue;
+        }
+        cleanedRows.push(nextY);
+      }
+      rowYs = cleanedRows;
+      if (rowYs.length < 2) continue;
+
+      yTop = rowYs[0];
+      yBottom = rowYs[rowYs.length - 1];
+      if (yBottom - yTop < 40) continue;
+
+      // Require real outer left & outer right vertical borders (tol=12 handles slight scan variance)
       const hasOuterLeft = hasDarkVerticalSegment(grid, xLeft, yTop, yBottom, 0.52, 12);
       const hasOuterRight = hasDarkVerticalSegment(grid, xRight, yTop, yBottom, 0.52, 12);
       if (!hasOuterLeft || !hasOuterRight) continue;
@@ -622,7 +740,6 @@
       const vCols = clusterCoords(rawVerts, 14);
       if (vCols.length < 2) continue;
 
-      const rowYs = clusterCoords(band.map((l) => l.y), 10);
       const colXs = [xLeft];
       for (const vx of vCols) {
         if (vx - colXs[colXs.length - 1] >= 24 && xRight - vx >= 24) {
@@ -685,14 +802,14 @@
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(srcCanvas, x0, y0, sw, sh, pad, pad, Math.round(sw * scale), Math.round(sh * scale));
 
-    // Clean faint scan background noise / gray smudges so black text OCR is sharp
+    // Whiten scan paper background while preserving antialiased stroke grays for LSTM OCR accuracy
     const imgData = ctx.getImageData(0, 0, out.width, out.height);
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (lum > 188) {
+      if (lum > 192) {
         d[i] = d[i + 1] = d[i + 2] = 255;
-      } else if (lum < 125) {
+      } else if (lum < 90) {
         d[i] = d[i + 1] = d[i + 2] = 0;
       }
     }
@@ -1242,9 +1359,8 @@
                   const text = normalizeOcrText(lw.map((w) => w.text).join(" "));
                   const lx0 = lw[0].x0;
                   const lx1 = lw[lw.length - 1].x1;
-                  const lCenter = (lx0 + lx1) / 2;
                   let align = "left";
-                  if (Math.abs(lCenter - cellCenter) < cellW * 0.14 && lx1 - lx0 < cellW * 0.72) {
+                  if ((lx0 - table.colXs[c]) > cellW * 0.18 && (table.colXs[c + 1] - lx1) > cellW * 0.18 && Math.abs((lx0 - table.colXs[c]) - (table.colXs[c + 1] - lx1)) < cellW * 0.14) {
                     align = "center";
                   } else if (lx0 > table.colXs[c] + cellW * 0.45 && lx1 > table.colXs[c + 1] - cellW * 0.15) {
                     align = "right";
@@ -1321,7 +1437,7 @@
           }
 
           const oriented = await orientCanvasForOcr(ocrWorker, canvas, detectedAngle);
-          workingCanvas = oriented.canvas;
+          workingCanvas = deskewCanvas(oriented.canvas);
           detectedAngle = oriented.angle;
           if (detectedAngle === 90 || detectedAngle === 270) {
             const tmp = pageWidthTwips;
@@ -1340,8 +1456,8 @@
             const cellLines = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => []));
 
             for (let r = 0; r < rowCount; r += 1) {
-              const ry0 = table.rowYs[r] + 6;
-              const ry1 = table.rowYs[r + 1] - 6;
+              const ry0 = table.rowYs[r] + 5;
+              const ry1 = table.rowYs[r + 1] - 5;
               if (ry1 - ry0 < 10) continue;
 
               let c = 0;
@@ -1358,20 +1474,23 @@
                 const cx0 = leftEdge + 5;
                 const cx1 = rightEdge - 5;
                 if (cx1 - cx0 >= 12 && hasInkInBox(pageMask, cx0 + 2, ry0 + 2, cx1 - 2, ry1 - 2, 10)) {
-                  const crop = cropPaddedCanvas(workingCanvas, cx0, ry0, cx1, ry1, 2.0, 20);
+                  const cellScale = 2.4;
+                  const cellPad = 20;
+                  const crop = cropPaddedCanvas(workingCanvas, cx0, ry0, cx1, ry1, cellScale, cellPad);
                   const res = await ocrWorker.recognize(crop);
                   const rawLines = res?.data?.lines || [];
                   if (rawLines.length) {
                     const cellW = cx1 - cx0;
-                    const cellMidX = cx0 + cellW / 2;
                     cellLines[r][c] = rawLines
                       .map((l) => {
                         const txt = normalizeOcrText(l.text || "");
                         if (!txt) return null;
-                        const lx0 = cx0 + Math.max(0, ((l.bbox?.x0 || 0) - 20) / 2.0);
-                        const lx1 = cx0 + Math.max(0, ((l.bbox?.x1 || 0) - 20) / 2.0);
-                        const lMidX = (lx0 + lx1) / 2;
-                        const isCenter = Math.abs(lMidX - cellMidX) < cellW * 0.14 && lx1 - lx0 < cellW * 0.72;
+                        const lx0 = cx0 + Math.max(0, ((l.bbox?.x0 || 0) - cellPad) / cellScale);
+                        const lx1 = cx0 + Math.max(0, ((l.bbox?.x1 || 0) - cellPad) / cellScale);
+                        const isCenter =
+                          lx0 - cx0 > cellW * 0.18 &&
+                          cx1 - lx1 > cellW * 0.18 &&
+                          Math.abs((lx0 - cx0) - (cx1 - lx1)) < cellW * 0.14;
                         return {
                           text: txt,
                           align: isCenter ? "center" : "left",
