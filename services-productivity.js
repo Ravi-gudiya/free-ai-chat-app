@@ -925,7 +925,7 @@
         if (th) topHits += 1;
         if (bhHit) botHits += 1;
       }
-      if (topHits / bw < 0.72 || botHits / bw < 0.72) continue;
+      if (topHits / bw < 0.64 || botHits / bw < 0.64) continue;
 
       let leftHits = 0;
       let rightHits = 0;
@@ -940,10 +940,10 @@
         if (lh) leftHits += 1;
         if (rh) rightHits += 1;
       }
-      if (leftHits / bh < 0.72 || rightHits / bh < 0.72) continue;
+      if (leftHits / bh < 0.64 || rightHits / bh < 0.64) continue;
 
-      // Require all 4 square corners to contain ink (cleanly rejects curved letters O, D, G, C, B, 0)
-      const cWin = Math.max(3, Math.round(Math.min(bw, bh) * 0.22));
+      // Require tight square outer corners (2-3px) so curved O/D/G/0 letters never match
+      const cWin = Math.max(2, Math.round(Math.min(bw, bh) * 0.1));
       const cornerHasInk = (cx0, cy0, cx1, cy1) => {
         for (let y = Math.max(by0, cy0); y <= Math.min(by1, cy1); y += 1) {
           const rowOff = y * w;
@@ -953,14 +953,26 @@
         }
         return false;
       };
-      if (
-        !cornerHasInk(bx0, by0, bx0 + cWin, by0 + cWin) ||
-        !cornerHasInk(bx1 - cWin, by0, bx1, by0 + cWin) ||
-        !cornerHasInk(bx0, by1 - cWin, bx0 + cWin, by1) ||
-        !cornerHasInk(bx1 - cWin, by1 - cWin, bx1, by1)
-      ) {
-        continue;
+      const cornersOk =
+        (cornerHasInk(bx0, by0, bx0 + cWin, by0 + cWin) ? 1 : 0) +
+        (cornerHasInk(bx1 - cWin, by0, bx1, by0 + cWin) ? 1 : 0) +
+        (cornerHasInk(bx0, by1 - cWin, bx0 + cWin, by1) ? 1 : 0) +
+        (cornerHasInk(bx1 - cWin, by1 - cWin, bx1, by1) ? 1 : 0);
+      if (cornersOk < 3) continue;
+
+      // Reject glyphs embedded inside words: checkboxes must have white-space gaps horizontally on left and right
+      const isoGap = Math.max(5, Math.round(Math.min(bw, bh) * 0.22));
+      let adjInk = 0;
+      for (let y = by0 + 2; y <= by1 - 2; y += 1) {
+        const rowOff = y * w;
+        for (let x = Math.max(0, bx0 - isoGap); x <= Math.max(-1, bx0 - 2); x += 1) {
+          if (dark[rowOff + x]) adjInk += 1;
+        }
+        for (let x = Math.min(w, bx1 + 2); x <= Math.min(w - 1, bx1 + isoGap); x += 1) {
+          if (dark[rowOff + x]) adjInk += 1;
+        }
       }
+      if (adjInk > 3) continue;
 
       const ix0 = bx0 + t + 1;
       const ix1 = bx1 - t - 1;
