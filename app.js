@@ -20,19 +20,20 @@
   const { useLazyModule } = window.ProductivityHooks;
 
   const TOOL_ROUTES = {
-    home: { script: "tools-home.js?v=24", component: "HomeDashboard" },
-    convert: { script: "tools-documents.js?v=24", component: "DocumentConverterPage" },
-    "merge-pdf": { script: "tools-documents.js?v=24", component: "PdfToolsPage" },
-    "split-pdf": { script: "tools-documents.js?v=24", component: "PdfToolsPage" },
-    "compress-pdf": { script: "tools-documents.js?v=24", component: "PdfToolsPage" },
-    ocr: { script: "tools-documents.js?v=24", component: "OcrToolPage" },
-    "video-downloader": { script: "tools-media.js?v=24", component: "MediaToolsPage" },
-    "audio-extractor": { script: "tools-media.js?v=24", component: "MediaToolsPage" },
-    "video-converter": { script: "tools-media.js?v=24", component: "MediaToolsPage" },
-    "video-compressor": { script: "tools-media.js?v=24", component: "MediaToolsPage" },
-    qr: { script: "tools-utilities.js?v=24", component: "QrGeneratorPage" },
-    password: { script: "tools-utilities.js?v=24", component: "PasswordGeneratorPage" },
-    json: { script: "tools-utilities.js?v=24", component: "JsonFormatterPage" }
+    home: { script: "tools-home.js?v=25", component: "HomeDashboard" },
+    convert: { script: "tools-documents.js?v=25", component: "DocumentConverterPage" },
+    "edit-pdf": { script: "tools-documents.js?v=25", component: "PdfEditorPage" },
+    "merge-pdf": { script: "tools-documents.js?v=25", component: "PdfToolsPage" },
+    "split-pdf": { script: "tools-documents.js?v=25", component: "PdfToolsPage" },
+    "compress-pdf": { script: "tools-documents.js?v=25", component: "PdfToolsPage" },
+    ocr: { script: "tools-documents.js?v=25", component: "OcrToolPage" },
+    "video-downloader": { script: "tools-media.js?v=25", component: "MediaToolsPage" },
+    "audio-extractor": { script: "tools-media.js?v=25", component: "MediaToolsPage" },
+    "video-converter": { script: "tools-media.js?v=25", component: "MediaToolsPage" },
+    "video-compressor": { script: "tools-media.js?v=25", component: "MediaToolsPage" },
+    qr: { script: "tools-utilities.js?v=25", component: "QrGeneratorPage" },
+    password: { script: "tools-utilities.js?v=25", component: "PasswordGeneratorPage" },
+    json: { script: "tools-utilities.js?v=25", component: "JsonFormatterPage" }
   };
 
   function readRouteFromHash() {

@@ -4,8 +4,11 @@
   const HISTORY_KEYS = {
     conversions: "freechat_conversions_v1",
     downloads: "freechat_media_downloads_v1",
-    mediaEndpoint: "freechat_media_api_v1"
+    mediaEndpoint: "freechat_media_api_v1",
+    pdfEndpoint: "freechat_pdf_api_v1"
   };
+
+  const DEFAULT_PDF_API_URL = "http://127.0.0.1:8010";
 
   const SUPPORTED_FORMATS = [
     "PDF", "DOCX", "DOC", "PPT", "PPTX", "XLSX", "CSV",
@@ -2782,6 +2785,403 @@
     return { mode: "stream", filename, sizeBytes: blob.size, quality };
   }
 
+  function getPdfApiEndpoint(override) {
+    const raw = (override !== undefined ? override : localStorage.getItem(HISTORY_KEYS.pdfEndpoint) || DEFAULT_PDF_API_URL).trim();
+    return (raw || DEFAULT_PDF_API_URL).replace(/\/+$/, "");
+  }
+
+  async function checkPdfApiHealth(baseUrl, signal) {
+    const endpoint = getPdfApiEndpoint(baseUrl);
+    try {
+      const res = await fetch(`${endpoint}/health`, { signal });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.status !== "ok") {
+        return { online: false, endpoint, label: `Browser Mode (API HTTP ${res.status})` };
+      }
+      return { online: true, endpoint, label: `API Connected (${endpoint})` };
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      return { online: false, endpoint, label: "Browser Mode (API offline — running locally)" };
+    }
+  }
+
+  async function pdfApiFetch(baseUrl, path, { method = "GET", json, formData } = {}) {
+    const endpoint = getPdfApiEndpoint(baseUrl);
+    const opts = { method };
+    if (formData) {
+      opts.body = formData;
+    } else if (json !== undefined) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify(json);
+    }
+    const res = await fetch(`${endpoint}${path}`, opts);
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.detail || `PDF API request failed (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  function hexToPdfLibRgb(PDFLib, hex) {
+    const raw = String(hex || "#111827").replace(/^#/, "");
+    const full = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw.padEnd(6, "0");
+    const r = parseInt(full.slice(0, 2), 16) / 255;
+    const g = parseInt(full.slice(2, 4), 16) / 255;
+    const b = parseInt(full.slice(4, 6), 16) / 255;
+    return PDFLib.rgb(Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 0, Number.isFinite(b) ? b : 0);
+  }
+
+  function resolvePdfLibFont(PDFLib, fontName) {
+    const map = {
+      helv: PDFLib.StandardFonts.Helvetica,
+      hebo: PDFLib.StandardFonts.HelveticaBold,
+      heit: PDFLib.StandardFonts.HelveticaOblique,
+      tiro: PDFLib.StandardFonts.TimesRoman,
+      tibo: PDFLib.StandardFonts.TimesRomanBold,
+      cour: PDFLib.StandardFonts.Courier,
+      cobo: PDFLib.StandardFonts.CourierBold
+    };
+    return map[fontName] || PDFLib.StandardFonts.Helvetica;
+  }
+
+  async function loadPdfJsFromBytes(bytes) {
+    const pdfjsLib = await ensurePdfJs();
+    const copy = new Uint8Array(bytes);
+    const opts = window.location.protocol === "file:" ? { data: copy, disableWorker: true } : { data: copy };
+    return pdfjsLib.getDocument(opts).promise;
+  }
+
+  async function createLocalSamplePdfBytes() {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.create();
+    const helv = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+    const helvBold = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+
+    const p1 = doc.addPage([612, 792]);
+    p1.drawText("Quarterly Project Report", { x: 72, y: 708, size: 24, font: helvBold, color: PDFLib.rgb(0.07, 0.11, 0.18) });
+    p1.drawText("Status: DRAFT - Confidential Internal Review", { x: 72, y: 678, size: 12, font: helv, color: PDFLib.rgb(0.35, 0.4, 0.48) });
+    p1.drawLine({ start: { x: 72, y: 664 }, end: { x: 540, y: 664 }, thickness: 1.2, color: PDFLib.rgb(0.82, 0.85, 0.9) });
+    const lines = [
+      "Welcome to the Edit PDF Workspace.",
+      "",
+      "You can edit this document directly:",
+      "- Click any existing text line to edit or delete it",
+      "- Switch to Click to Add Text to insert new text anywhere",
+      "- Apply watermarks, highlights, find & replace, or rotate pages"
+    ];
+    lines.forEach((line, idx) => {
+      if (line) {
+        p1.drawText(line, { x: 72, y: 632 - idx * 20, size: 12, font: helv, color: PDFLib.rgb(0.15, 0.18, 0.24) });
+      }
+    });
+    p1.drawRectangle({
+      x: 72,
+      y: 272,
+      width: 468,
+      height: 72,
+      color: PDFLib.rgb(0.94, 0.97, 1.0),
+      borderColor: PDFLib.rgb(0.23, 0.51, 0.96),
+      borderWidth: 1
+    });
+    p1.drawText("Sample Secret Code: PROJ-2026-ALPHA", { x: 90, y: 304, size: 11, font: helvBold, color: PDFLib.rgb(0.12, 0.25, 0.55) });
+
+    const p2 = doc.addPage([612, 792]);
+    p2.drawText("Page 2 - Appendix & Notes", { x: 72, y: 708, size: 20, font: helvBold, color: PDFLib.rgb(0.07, 0.11, 0.18) });
+    p2.drawText("Use the Pages tab to rotate, insert blank pages, or delete this page.", { x: 72, y: 672, size: 12, font: helv, color: PDFLib.rgb(0.25, 0.3, 0.38) });
+    doc.setTitle("Sample PDF Document");
+    return new Uint8Array(await doc.save());
+  }
+
+  async function createLocalBlankPdfBytes() {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.create();
+    doc.addPage([612, 792]);
+    doc.setTitle("Blank PDF");
+    return new Uint8Array(await doc.save());
+  }
+
+  async function inspectLocalPdf(bytes, filename, historyDepth) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const pages = doc.getPages().map((pg, idx) => {
+      const sz = pg.getSize();
+      return {
+        page_number: idx + 1,
+        width: Number(sz.width.toFixed(2)),
+        height: Number(sz.height.toFixed(2)),
+        rotation: pg.getRotation().angle || 0
+      };
+    });
+    return {
+      doc_id: "local",
+      filename: filename || "document.pdf",
+      page_count: pages.length,
+      size_bytes: bytes.byteLength,
+      can_undo: historyDepth > 0,
+      history_depth: historyDepth,
+      metadata: {
+        title: doc.getTitle() || "",
+        author: doc.getAuthor() || "",
+        subject: doc.getSubject() || ""
+      },
+      pages
+    };
+  }
+
+  async function renderLocalPdfPageDataUrl(bytes, pageNumber, zoom = 1.4) {
+    const pdf = await loadPdfJsFromBytes(bytes);
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: zoom });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    return { dataUrl: canvas.toDataURL("image/png"), canvas };
+  }
+
+  async function getLocalPageTextItems(bytes, pageNumber) {
+    const pdfjsLib = await ensurePdfJs();
+    const pdf = await loadPdfJsFromBytes(bytes);
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1.0 });
+    const content = await page.getTextContent();
+
+    const rawItems = (content.items || [])
+      .filter((it) => it.str && it.str.trim())
+      .map((it) => {
+        const tx = pdfjsLib.Util.transform(viewport.transform, it.transform);
+        const fontSize = Math.max(6, Math.hypot(tx[0], tx[1]) || it.height || 12);
+        const x = tx[4];
+        const baselineY = tx[5];
+        const w = Math.max(4, it.width || it.str.length * fontSize * 0.5);
+        return {
+          text: it.str,
+          x0: x,
+          y0: baselineY - fontSize * 0.88,
+          x1: x + w,
+          y1: baselineY + fontSize * 0.22,
+          originX: x,
+          originY: baselineY,
+          font_size: Number(fontSize.toFixed(2))
+        };
+      })
+      .sort((a, b) => (Math.abs(a.originY - b.originY) > 4 ? a.originY - b.originY : a.x0 - b.x0));
+
+    const lines = [];
+    for (const seg of rawItems) {
+      const prev = lines[lines.length - 1];
+      if (prev && Math.abs(seg.originY - prev.origin[1]) <= 4.5 && seg.x0 - prev.bbox[2] < 24) {
+        const gap = seg.x0 - prev.bbox[2] > 2 ? " " : "";
+        prev.text = `${prev.text}${gap}${seg.text}`.trim();
+        prev.bbox = [
+          Number(Math.min(prev.bbox[0], seg.x0).toFixed(2)),
+          Number(Math.min(prev.bbox[1], seg.y0).toFixed(2)),
+          Number(Math.max(prev.bbox[2], seg.x1).toFixed(2)),
+          Number(Math.max(prev.bbox[3], seg.y1).toFixed(2))
+        ];
+      } else {
+        lines.push({
+          id: lines.length,
+          text: seg.text.trim(),
+          bbox: [Number(seg.x0.toFixed(2)), Number(seg.y0.toFixed(2)), Number(seg.x1.toFixed(2)), Number(seg.y1.toFixed(2))],
+          origin: [Number(seg.originX.toFixed(2)), Number(seg.originY.toFixed(2))],
+          font_size: seg.font_size,
+          color: "#111827"
+        });
+      }
+    }
+
+    return {
+      doc_id: "local",
+      page: pageNumber,
+      page_width: Number(viewport.width.toFixed(2)),
+      page_height: Number(viewport.height.toFixed(2)),
+      items: lines
+    };
+  }
+
+  async function localAddText(bytes, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const pg = doc.getPage((payload.page || 1) - 1);
+    const { height } = pg.getSize();
+    const font = await doc.embedFont(resolvePdfLibFont(PDFLib, payload.font_name));
+    const size = Number(payload.font_size) || 14;
+    const color = hexToPdfLibRgb(PDFLib, payload.color);
+    const lines = String(payload.text || "").split("\n");
+    lines.forEach((line, i) => {
+      if (!line) return;
+      pg.drawText(line, {
+        x: Number(payload.x) || 72,
+        y: height - ((Number(payload.y) || 72) + i * size * 1.25),
+        size,
+        font,
+        color,
+        rotate: PDFLib.degrees(-(Number(payload.rotation) || 0))
+      });
+    });
+    return new Uint8Array(await doc.save());
+  }
+
+  async function localEditText(bytes, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const pg = doc.getPage((payload.page || 1) - 1);
+    const { height } = pg.getSize();
+    const [x0, y0, x1, y1] = payload.bbox;
+    let bgColor = PDFLib.rgb(1, 1, 1);
+    if (payload.background_color && payload.background_color !== "auto") {
+      bgColor = hexToPdfLibRgb(PDFLib, payload.background_color);
+    } else {
+      try {
+        const { canvas } = await renderLocalPdfPageDataUrl(bytes, payload.page || 1, 1.0);
+        const ctx = canvas.getContext("2d");
+        const px = Math.max(0, Math.min(canvas.width - 1, Math.round(x0 - 2)));
+        const py = Math.max(0, Math.min(canvas.height - 1, Math.round(y0 - 2)));
+        const d = ctx.getImageData(px, py, 1, 1).data;
+        bgColor = PDFLib.rgb(d[0] / 255, d[1] / 255, d[2] / 255);
+      } catch (_) {
+        bgColor = PDFLib.rgb(1, 1, 1);
+      }
+    }
+    pg.drawRectangle({
+      x: x0 - 1.5,
+      y: height - y1 - 1.5,
+      width: Math.max(4, x1 - x0 + 3),
+      height: Math.max(4, y1 - y0 + 3),
+      color: bgColor
+    });
+    if (payload.new_text) {
+      const font = await doc.embedFont(resolvePdfLibFont(PDFLib, payload.font_name));
+      const size = Number(payload.font_size) || Math.max(8, (y1 - y0) * 0.78);
+      const baselineY = payload.origin_y ? height - payload.origin_y : height - (y1 - size * 0.18);
+      pg.drawText(payload.new_text, {
+        x: x0,
+        y: baselineY,
+        size,
+        font,
+        color: hexToPdfLibRgb(PDFLib, payload.color)
+      });
+    }
+    return new Uint8Array(await doc.save());
+  }
+
+  async function localReplaceText(bytes, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const total = doc.getPageCount();
+    const targetPages = payload.page ? [payload.page] : Array.from({ length: total }, (_, i) => i + 1);
+    let nextBytes = bytes;
+    let count = 0;
+    for (const pNum of targetPages) {
+      const info = await getLocalPageTextItems(nextBytes, pNum);
+      for (const item of info.items) {
+        if (item.text.includes(payload.search)) {
+          const updated = item.text.split(payload.search).join(payload.replace);
+          nextBytes = await localEditText(nextBytes, {
+            page: pNum,
+            bbox: item.bbox,
+            origin_y: item.origin[1],
+            new_text: updated,
+            font_size: payload.font_size || item.font_size,
+            color: payload.color || item.color,
+            font_name: "helv",
+            background_color: "auto"
+          });
+          count += 1;
+        }
+      }
+    }
+    return { bytes: nextBytes, occurrences_replaced: count };
+  }
+
+  async function localWatermark(bytes, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const font = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+    const size = Number(payload.font_size) || 44;
+    const color = hexToPdfLibRgb(PDFLib, payload.color);
+    const opacity = Number(payload.opacity) || 0.25;
+    const angle = Number(payload.angle) || 45;
+    const textW = font.widthOfTextAtSize(payload.text, size);
+    doc.getPages().forEach((pg) => {
+      const { width, height } = pg.getSize();
+      pg.drawText(payload.text, {
+        x: width / 2 - textW * 0.35,
+        y: height / 2 - size * 0.3,
+        size,
+        font,
+        color,
+        opacity,
+        rotate: PDFLib.degrees(angle)
+      });
+    });
+    return new Uint8Array(await doc.save());
+  }
+
+  async function localHighlightOrRedact(bytes, mode, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    const total = doc.getPageCount();
+    const targetPages = payload.page ? [payload.page] : Array.from({ length: total }, (_, i) => i + 1);
+    let matched = 0;
+    for (const pNum of targetPages) {
+      const info = await getLocalPageTextItems(bytes, pNum);
+      const pg = doc.getPage(pNum - 1);
+      const { height } = pg.getSize();
+      for (const item of info.items) {
+        if (payload.search && item.text.toLowerCase().includes(payload.search.toLowerCase())) {
+          const [x0, y0, x1, y1] = item.bbox;
+          pg.drawRectangle({
+            x: x0,
+            y: height - y1,
+            width: Math.max(4, x1 - x0),
+            height: Math.max(4, y1 - y0),
+            color: hexToPdfLibRgb(PDFLib, mode === "redact" ? payload.fill_color || "#000000" : payload.color || "#fde047"),
+            opacity: mode === "redact" ? 1 : 0.38
+          });
+          matched += 1;
+        }
+      }
+    }
+    if (!matched) {
+      throw new Error(`No matches found for "${payload.search}".`);
+    }
+    return new Uint8Array(await doc.save());
+  }
+
+  async function localPageOp(bytes, op, payload) {
+    const PDFLib = await ensurePdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes);
+    if (op === "rotate") {
+      const indices = payload.pages ? payload.pages.map((p) => p - 1) : doc.getPageIndices();
+      indices.forEach((idx) => {
+        const pg = doc.getPage(idx);
+        const cur = pg.getRotation().angle || 0;
+        pg.setRotation(PDFLib.degrees((cur + (payload.angle || 90) + 360) % 360));
+      });
+    } else if (op === "blank") {
+      const insertAt = payload.index ? Math.min(doc.getPageCount(), Math.max(0, payload.index - 1)) : doc.getPageCount();
+      doc.insertPage(insertAt, [612, 792]);
+    } else if (op === "delete") {
+      const targets = [...new Set(payload.pages || [])].sort((a, b) => b - a);
+      if (targets.length >= doc.getPageCount()) {
+        throw new Error("Cannot delete all pages from a PDF.");
+      }
+      targets.forEach((p) => doc.removePage(p - 1));
+    } else if (op === "metadata") {
+      if (payload.title !== undefined) doc.setTitle(payload.title);
+      if (payload.author !== undefined) doc.setAuthor(payload.author);
+      if (payload.subject !== undefined) doc.setSubject(payload.subject);
+    }
+    return new Uint8Array(await doc.save());
+  }
+
+  async function localExtractAllText(bytes) {
+    const text = await extractPdfText(new Blob([bytes], { type: "application/pdf" }));
+    return { full_text: text };
+  }
+
   function triggerBlobDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2794,6 +3194,7 @@
   global.ProductivityServices = {
     HISTORY_KEYS,
     DEFAULT_MEDIA_API_URL,
+    DEFAULT_PDF_API_URL,
     MEDIA_QUALITIES,
     SUPPORTED_FORMATS,
     CONVERSION_TARGETS,
@@ -2805,6 +3206,23 @@
     extractSupportedVideoUrls,
     getMediaApiEndpoint,
     checkMediaApiHealth,
+    getPdfApiEndpoint,
+    checkPdfApiHealth,
+    pdfApiFetch,
+    PdfLocalEngine: {
+      createSampleBytes: createLocalSamplePdfBytes,
+      createBlankBytes: createLocalBlankPdfBytes,
+      inspect: inspectLocalPdf,
+      renderPageDataUrl: renderLocalPdfPageDataUrl,
+      getPageTextItems: getLocalPageTextItems,
+      addText: localAddText,
+      editText: localEditText,
+      replaceText: localReplaceText,
+      watermark: localWatermark,
+      highlightOrRedact: localHighlightOrRedact,
+      pageOp: localPageOp,
+      extractText: localExtractAllText
+    },
     previewMediaUrl,
     fetchMediaInfo,
     downloadFromMediaApi,

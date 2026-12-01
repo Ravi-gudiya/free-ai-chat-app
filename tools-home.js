@@ -14,6 +14,7 @@
     {
       category: "Document Tools",
       items: [
+        { route: "edit-pdf", label: "Edit PDF", desc: "Click PDF text to edit or delete, add text anywhere, watermark, highlight, redact, and rotate.", icon: "Edit", badge: "Interactive" },
         { route: "convert", label: "Convert Documents", desc: "Convert PDF, Word, Excel, PowerPoint, Text, and Images.", icon: "FileText", badge: "15 Formats" },
         { route: "merge-pdf", label: "Merge PDF", desc: "Combine multiple PDF documents in seconds.", icon: "Layers", badge: "Local" },
         { route: "split-pdf", label: "Split PDF", desc: "Extract custom page ranges into a clean PDF.", icon: "Scissors", badge: "Local" },

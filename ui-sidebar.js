@@ -13,6 +13,7 @@
     {
       title: "Document Tools",
       items: [
+        { route: "edit-pdf", label: "Edit PDF", icon: "Edit" },
         { route: "convert", label: "Convert Documents", icon: "FileText" },
         { route: "merge-pdf", label: "Merge PDF", icon: "Layers" },
         { route: "split-pdf", label: "Split PDF", icon: "Scissors" },
