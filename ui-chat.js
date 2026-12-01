@@ -107,9 +107,11 @@
     statusText,
     renderMarkdown,
     onRegenerate,
+    onOpenVideoDownloader,
     viewportRef
   }) {
     const [copiedIdx, setCopiedIdx] = useState(null);
+    const Svc = global.ProductivityServices;
 
     const handleCopy = async (text, idx) => {
       try {
@@ -171,6 +173,34 @@
                     `}
 
                 ${!isStreaming &&
+                Svc?.extractSupportedVideoUrls &&
+                (() => {
+                  const videoUrls = Svc.extractSupportedVideoUrls(msg.displayContent || msg.content || "");
+                  if (!videoUrls.length) return null;
+                  return html`
+                    <div className="chat-media-links">
+                      ${videoUrls.slice(0, 3).map((vUrl) => {
+                        const plat = Svc.detectVideoPlatform ? Svc.detectVideoPlatform(vUrl) : null;
+                        return html`
+                          <button
+                            key=${vUrl}
+                            type="button"
+                            className="chat-media-link-btn"
+                            onClick=${() => onOpenVideoDownloader && onOpenVideoDownloader(vUrl)}
+                            title=${vUrl}
+                          >
+                            <span className=${`platform-badge ${plat || ""}`}>
+                              ${plat === "instagram" ? "Instagram" : "YouTube"}
+                            </span>
+                            <span>Preview & Download</span>
+                          </button>
+                        `;
+                      })}
+                    </div>
+                  `;
+                })()}
+
+                ${!isStreaming &&
                 html`
                   <div className="msg-actions">
                     <button
@@ -215,6 +245,7 @@
     onRemoveAttachment,
     onToggleThinking,
     onToggleWebSearch,
+    onOpenVideoDownloader,
     onSend,
     onStop
   }) {
@@ -284,6 +315,33 @@
     return html`
       <footer className="composer-dock">
         <div className="composer-shell">
+          ${global.ProductivityServices?.extractSupportedVideoUrls &&
+          (() => {
+            const Svc = global.ProductivityServices;
+            const composerUrls = Svc.extractSupportedVideoUrls(promptText || "");
+            if (!composerUrls.length) return null;
+            return html`
+              <div className="chat-media-links composer-media-links">
+                ${composerUrls.slice(0, 2).map((vUrl) => {
+                  const plat = Svc.detectVideoPlatform ? Svc.detectVideoPlatform(vUrl) : null;
+                  return html`
+                    <button
+                      key=${vUrl}
+                      type="button"
+                      className="chat-media-link-btn"
+                      onClick=${() => onOpenVideoDownloader && onOpenVideoDownloader(vUrl)}
+                      title=${vUrl}
+                    >
+                      <span className=${`platform-badge ${plat || ""}`}>
+                        ${plat === "instagram" ? "Instagram" : "YouTube"}
+                      </span>
+                      <span>Preview & Download Video</span>
+                    </button>
+                  `;
+                })}
+              </div>
+            `;
+          })()}
           ${attachment &&
           html`
             <div className="attachment-chip">

@@ -16,28 +16,29 @@
     fetchOllamaModels
   } = window.FreeChatProviders;
 
-  const { Sidebar, Header, ModelSelectorModal, HeroEmptyState, ChatFeed, Composer, SettingsModal } = window.AppComponents;
+  const { Sidebar, Header, ModelSelectorModal, HeroEmptyState, ChatFeed, Composer, SettingsModal, VideoDownloaderModal } = window.AppComponents;
   const { useLazyModule } = window.ProductivityHooks;
 
   const TOOL_ROUTES = {
-    home: { script: "tools-home.js?v=22", component: "HomeDashboard" },
-    convert: { script: "tools-documents.js?v=22", component: "DocumentConverterPage" },
-    "merge-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
-    "split-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
-    "compress-pdf": { script: "tools-documents.js?v=22", component: "PdfToolsPage" },
-    ocr: { script: "tools-documents.js?v=22", component: "OcrToolPage" },
-    "video-downloader": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
-    "audio-extractor": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
-    "video-converter": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
-    "video-compressor": { script: "tools-media.js?v=22", component: "MediaToolsPage" },
-    qr: { script: "tools-utilities.js?v=22", component: "QrGeneratorPage" },
-    password: { script: "tools-utilities.js?v=22", component: "PasswordGeneratorPage" },
-    json: { script: "tools-utilities.js?v=22", component: "JsonFormatterPage" }
+    home: { script: "tools-home.js?v=23", component: "HomeDashboard" },
+    convert: { script: "tools-documents.js?v=23", component: "DocumentConverterPage" },
+    "merge-pdf": { script: "tools-documents.js?v=23", component: "PdfToolsPage" },
+    "split-pdf": { script: "tools-documents.js?v=23", component: "PdfToolsPage" },
+    "compress-pdf": { script: "tools-documents.js?v=23", component: "PdfToolsPage" },
+    ocr: { script: "tools-documents.js?v=23", component: "OcrToolPage" },
+    "video-downloader": { script: "tools-media.js?v=23", component: "MediaToolsPage" },
+    "audio-extractor": { script: "tools-media.js?v=23", component: "MediaToolsPage" },
+    "video-converter": { script: "tools-media.js?v=23", component: "MediaToolsPage" },
+    "video-compressor": { script: "tools-media.js?v=23", component: "MediaToolsPage" },
+    qr: { script: "tools-utilities.js?v=23", component: "QrGeneratorPage" },
+    password: { script: "tools-utilities.js?v=23", component: "PasswordGeneratorPage" },
+    json: { script: "tools-utilities.js?v=23", component: "JsonFormatterPage" }
   };
 
   function readRouteFromHash() {
     const raw = (window.location.hash || "").replace(/^#\/?/, "").trim();
-    if (raw && TOOL_ROUTES[raw]) return raw;
+    const pathPart = raw.split("?")[0].trim();
+    if (pathPart && TOOL_ROUTES[pathPart]) return pathPart;
     return "ai-chat";
   }
 
@@ -182,6 +183,7 @@
     const [attachment, setAttachment] = useState(null);
     const [thinkingMode, setThinkingMode] = useState(false);
     const [webSearchMode, setWebSearchMode] = useState(false);
+    const [videoModalUrl, setVideoModalUrl] = useState(null);
     const [isGenerating, setIsGenerating] = useState(false);
     const [statusText, setStatusText] = useState("");
     const [modelProgress, setModelProgress] = useState(null);
@@ -514,6 +516,7 @@
                     statusText=${statusText}
                     renderMarkdown=${renderMarkdown}
                     onRegenerate=${handleRegenerate}
+                    onOpenVideoDownloader=${setVideoModalUrl}
                     viewportRef=${viewportRef}
                   />
                 `}
@@ -532,6 +535,7 @@
               onRemoveAttachment=${() => setAttachment(null)}
               onToggleThinking=${() => setThinkingMode((v) => !v)}
               onToggleWebSearch=${() => setWebSearchMode((v) => !v)}
+              onOpenVideoDownloader=${setVideoModalUrl}
               onSend=${() => handleSend()}
               onStop=${() => abortRef.current && abortRef.current.abort()}
             />
@@ -564,6 +568,20 @@
           }}
           onClose=${() => setSettingsOpen(false)}
         />
+
+        ${VideoDownloaderModal &&
+        html`
+          <${VideoDownloaderModal}
+            open=${Boolean(videoModalUrl)}
+            initialUrl=${videoModalUrl || ""}
+            onClose=${() => setVideoModalUrl(null)}
+            onOpenFullDownloader=${(u) => {
+              setVideoModalUrl(null);
+              const q = u ? `?url=${encodeURIComponent(u)}` : "";
+              window.location.hash = `#/video-downloader${q}`;
+            }}
+          />
+        `}
       </div>
     `;
   }

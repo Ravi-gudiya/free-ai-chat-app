@@ -10,7 +10,7 @@
   const MODE_META = {
     "video-downloader": {
       title: "Video Downloader",
-      sub: "Inspect direct media links or connect a compliant backend service to preview and download.",
+      sub: "Preview and download YouTube & Instagram videos or MP3 audio using the local downloader API (http://127.0.0.1:3000).",
       defaultTab: "video",
       localFormats: {
         video: [{ id: "webm-hd", label: "WebM · HD (1200 kbps)", ext: "webm", bitrate: 1200000, maxHeight: 720 }],
@@ -75,18 +75,34 @@
     });
   }
 
+  function getHashUrlParam() {
+    const hash = window.location.hash || "";
+    const qIdx = hash.indexOf("?");
+    if (qIdx === -1) return "";
+    return (new URLSearchParams(hash.slice(qIdx + 1)).get("url") || "").trim();
+  }
+
   function MediaToolsPage({ mode }) {
     const meta = MODE_META[mode] || MODE_META["video-downloader"];
-    const [mediaUrl, setMediaUrl] = useState("");
+    const [mediaUrl, setMediaUrl] = useState(() => getHashUrlParam());
     const [activeTab, setActiveTab] = useState(meta.defaultTab);
-    const [backendUrl, setBackendUrl] = useState(() => localStorage.getItem(Svc.HISTORY_KEYS.mediaEndpoint) || "");
+    const [backendUrl, setBackendUrl] = useState(() => Svc.getMediaApiEndpoint());
+    const [healthState, setHealthState] = useState({ checking: false, online: false, ok: false, label: "Checking API..." });
     const [inspectData, setInspectData] = useState(null);
-    const [selectedQuality, setSelectedQuality] = useState("");
+    const [selectedQuality, setSelectedQuality] = useState("720p");
+    const [downloadMode, setDownloadMode] = useState("stream");
     const [localFile, setLocalFile] = useState(null);
     const [localPreview, setLocalPreview] = useState("");
     const [statusMessage, setStatusMessage] = useState("");
     const history = useToolHistory(Svc.HISTORY_KEYS.downloads);
     const task = useTaskRunner();
+
+    const refreshHealth = async (endpointOverride) => {
+      const target = endpointOverride !== undefined ? endpointOverride : backendUrl;
+      setHealthState((prev) => ({ ...prev, checking: true, label: "Checking API..." }));
+      const status = await Svc.checkMediaApiHealth(target);
+      setHealthState({ checking: false, ...status });
+    };
 
     useEffect(() => {
       setActiveTab(meta.defaultTab);
@@ -95,7 +111,9 @@
     }, [mode, meta.defaultTab]);
 
     useEffect(() => {
-      localStorage.setItem(Svc.HISTORY_KEYS.mediaEndpoint, backendUrl);
+      const clean = backendUrl.trim() || Svc.DEFAULT_MEDIA_API_URL;
+      localStorage.setItem(Svc.HISTORY_KEYS.mediaEndpoint, clean);
+      void refreshHealth(clean);
     }, [backendUrl]);
 
     useEffect(() => {
@@ -129,33 +147,62 @@
       }
     });
 
-    const handleInspect = async () => {
+    const handleInspect = async (overrideUrl) => {
+      const targetUrl = (typeof overrideUrl === "string" ? overrideUrl : mediaUrl).trim();
+      if (!targetUrl) return;
       setLocalFile(null);
       setStatusMessage("");
-      const data = await task.run(async ({ onProgress }) => {
-        onProgress(40);
-        const res = await Svc.inspectMediaUrl(mediaUrl, backendUrl);
+      const platform = Svc.detectVideoPlatform(targetUrl);
+      let resolvedFull = false;
+
+      if (platform) {
+        void Svc.previewMediaUrl(targetUrl, backendUrl)
+          .then((preview) => {
+            if (!resolvedFull && preview) {
+              setInspectData(preview);
+            }
+          })
+          .catch(() => {});
+      }
+
+      const data = await task.run(async ({ signal, onProgress }) => {
+        onProgress(35);
+        const res = await Svc.inspectMediaUrl(targetUrl, backendUrl, signal);
+        resolvedFull = true;
         onProgress(100);
         return res;
       });
       if (data) {
         setInspectData(data);
-        const firstFmt = data.formats?.[activeTab]?.[0]?.id || "";
-        setSelectedQuality(firstFmt);
+        const tabFormats = data.formats?.[activeTab] || [];
+        const preferred =
+          activeTab === "audio"
+            ? tabFormats.find((f) => f.id === "audio")?.id
+            : tabFormats.find((f) => f.id === selectedQuality)?.id || tabFormats.find((f) => f.id === "720p")?.id;
+        setSelectedQuality(preferred || tabFormats[0]?.id || "");
       }
     };
 
+    useEffect(() => {
+      const initialHashUrl = getHashUrlParam();
+      if (initialHashUrl && mode === "video-downloader") {
+        setMediaUrl(initialHashUrl);
+        void handleInspect(initialHashUrl);
+      }
+    }, [mode]);
+
     const formatList = inspectData?.formats?.[activeTab] || [];
-    const needsBackendForUrl = Boolean(inspectData && !inspectData.isLocalFile && !inspectData.isDirectMedia && !backendUrl.trim());
+    const detectedPlatform = Svc.detectVideoPlatform(mediaUrl);
+    const needsBackendForUrl = Boolean(inspectData && !inspectData.isLocalFile && !inspectData.isDirectMedia && !inspectData.isApiMedia && !backendUrl.trim());
 
     const handleDownload = async () => {
-      if (!inspectData) return;
+      if (!inspectData && !mediaUrl.trim()) return;
       const chosen = formatList.find((f) => f.id === selectedQuality) || formatList[0];
       setStatusMessage("");
 
       await task.run(async ({ signal, onProgress }) => {
         onProgress(15);
-        if (inspectData.isLocalFile && localFile) {
+        if (inspectData?.isLocalFile && localFile) {
           const baseName = localFile.name.replace(/\.[^.]+$/, "");
           if (activeTab === "audio") {
             const wavBlob = await Svc.extractAudioToWav(localFile, onProgress);
@@ -187,47 +234,53 @@
           return;
         }
 
-        if (backendUrl.trim() && mediaUrl.trim()) {
-          const res = await fetch(`${backendUrl.replace(/\/+$/, "")}/download`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal,
-            body: JSON.stringify({ url: mediaUrl.trim(), format: chosen?.id, tab: activeTab })
-          });
-          if (!res.ok) throw new Error(`Media service returned HTTP ${res.status}`);
-          const blob = await res.blob();
-          onProgress(100);
-          const outName = `${inspectData.title}.${chosen?.ext || "mp4"}`;
-          Svc.triggerBlobDownload(blob, outName);
-          setStatusMessage(`Downloaded ${outName}`);
-          history.addItem({ name: outName, detail: `${activeTab.toUpperCase()} · ${chosen?.label || "Original"}` });
-          return;
-        }
-
-        if (inspectData.directUrl) {
+        if (inspectData?.directUrl || (activeTab === "images" && inspectData?.thumbnail)) {
+          const direct = activeTab === "images" && inspectData?.thumbnail ? inspectData.thumbnail : inspectData.directUrl;
           try {
-            const res = await fetch(inspectData.directUrl, { signal });
+            const res = await fetch(direct, { signal });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const blob = await res.blob();
             onProgress(100);
-            Svc.triggerBlobDownload(blob, inspectData.title);
-            setStatusMessage(`Downloaded ${inspectData.title}`);
+            const outName = activeTab === "images" ? `${inspectData.title || "thumbnail"}.jpg` : inspectData.title;
+            Svc.triggerBlobDownload(blob, outName);
+            setStatusMessage(`Downloaded ${outName}`);
           } catch (_) {
             const a = document.createElement("a");
-            a.href = inspectData.directUrl;
-            a.download = inspectData.title;
+            a.href = direct;
+            a.download = inspectData.title || "media";
             a.target = "_blank";
             a.rel = "noopener noreferrer";
             a.click();
             onProgress(100);
-            setStatusMessage("Opened direct media link in a new tab (remote server blocks fetch CORS).");
+            setStatusMessage("Opened media link in a new tab (remote host blocks direct fetch).");
           }
-          history.addItem({ name: inspectData.title, detail: `${activeTab.toUpperCase()} · Direct URL` });
+          history.addItem({ name: inspectData.title || "Media", detail: `${activeTab.toUpperCase()} · Direct URL` });
+          return;
+        }
+
+        const targetUrl = (inspectData?.webpageUrl || mediaUrl || "").trim();
+        if (targetUrl && (inspectData?.isApiMedia || Svc.detectVideoPlatform(targetUrl) || backendUrl.trim())) {
+          const qualityParam = activeTab === "audio" ? "audio" : (chosen?.id || selectedQuality || "720p");
+          const result = await Svc.downloadFromMediaApi(targetUrl, {
+            quality: qualityParam,
+            mode: downloadMode,
+            baseUrl: backendUrl,
+            title: inspectData?.title || "video",
+            signal,
+            onProgress
+          });
+          if (downloadMode === "save") {
+            setStatusMessage(`Saved "${result.filename}" (${Svc.formatBytes(result.sizeBytes)}) to ${result.path}`);
+            history.addItem({ name: result.filename, detail: `${qualityParam.toUpperCase()} · Saved to server (${Svc.formatBytes(result.sizeBytes)})` });
+          } else {
+            setStatusMessage(`Downloaded "${result.filename}" (${Svc.formatBytes(result.sizeBytes)})`);
+            history.addItem({ name: result.filename, detail: `${qualityParam.toUpperCase()} · ${Svc.formatBytes(result.sizeBytes)}` });
+          }
           return;
         }
 
         throw new Error(
-          "This URL is a webpage, not a direct media file. Connect a compliant media backend URL below, or paste a direct .mp4 / .mp3 / .png file URL, or drop a local file."
+          "Enter a YouTube/Instagram link, a direct .mp4 / .mp3 / .png URL, or drop a local video/audio file."
         );
       });
     };
@@ -239,21 +292,58 @@
             <h1 className="tool-page-title">${meta.title}</h1>
             <p className="tool-page-subtitle">${meta.sub}</p>
           </div>
+          <div className="media-health-bar">
+            <span className=${`media-health-pill ${healthState.ok ? "ok" : "err"}`} title=${healthState.endpoint || ""}>
+              <span className="media-health-dot" />
+              <span>${healthState.label}</span>
+            </span>
+            <button type="button" className="btn-secondary btn-compact" onClick=${() => refreshHealth()} disabled=${healthState.checking}>
+              Check API
+            </button>
+          </div>
         </header>
 
         <div className="tool-card">
-          <div className="media-url-row">
-            <input
-              type="url"
-              className="media-url-input"
-              placeholder="Paste direct media URL (.mp4, .mp3, .png) or compliant service URL..."
-              value=${mediaUrl}
-              onInput=${(e) => setMediaUrl(e.target.value)}
-            />
-            <button type="button" className="btn-primary" onClick=${handleInspect} disabled=${!mediaUrl.trim() || task.status === "running"}>
+          <form
+            className="media-url-row"
+            onSubmit=${(e) => {
+              e.preventDefault();
+              void handleInspect();
+            }}
+          >
+            <div className="media-input-wrap">
+              <input
+                type="url"
+                className="media-url-input"
+                placeholder="Paste YouTube or Instagram link (or direct .mp4/.mp3 URL)..."
+                value=${mediaUrl}
+                onInput=${(e) => setMediaUrl(e.target.value)}
+              />
+              ${detectedPlatform &&
+              html`
+                <span className=${`platform-badge ${detectedPlatform}`}>
+                  ${detectedPlatform === "youtube" ? "YouTube" : "Instagram"}
+                </span>
+              `}
+            </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick=${async () => {
+                try {
+                  const clip = (await navigator.clipboard.readText()).trim();
+                  if (clip) setMediaUrl(clip);
+                } catch (_) {
+                  setStatusMessage("Clipboard permission denied — press Ctrl+V in the box.");
+                }
+              }}
+            >
+              Paste
+            </button>
+            <button type="submit" className="btn-primary" disabled=${!mediaUrl.trim() || task.status === "running"}>
               Fetch Info
             </button>
-          </div>
+          </form>
 
           <div className="media-tabs">
             ${["video", "audio", "images"].map(
@@ -264,8 +354,9 @@
                   className=${`submodel-chip${activeTab === tab ? " active" : ""}`}
                   onClick=${() => {
                     setActiveTab(tab);
-                    const nextFirst = inspectData?.formats?.[tab]?.[0]?.id || "";
-                    setSelectedQuality(nextFirst);
+                    const nextList = inspectData?.formats?.[tab] || [];
+                    const nextDefault = tab === "audio" ? "audio" : (nextList.find((f) => f.id === "720p")?.id || nextList[0]?.id || "");
+                    setSelectedQuality(nextDefault);
                   }}
                 >
                   ${tab[0].toUpperCase() + tab.slice(1)}
@@ -292,15 +383,36 @@
                   : html`<${Icons.Film} size=${28} />`}
               </div>
               <div className="media-meta">
+                <div className="media-meta-top">
+                  ${inspectData.platform &&
+                  html`
+                    <span className=${`platform-badge inline ${inspectData.platform}`}>
+                      ${inspectData.platform === "youtube" ? "YouTube" : "Instagram"}
+                    </span>
+                  `}
+                  ${inspectData.uploader && html`<span className="media-uploader">by ${inspectData.uploader}</span>`}
+                </div>
                 <h4>${inspectData.title}</h4>
-                <p className="tool-page-subtitle" style=${{ margin: "4px 0 10px" }}>
-                  Duration / Info: ${inspectData.duration}
+                <p className="tool-page-subtitle" style=${{ margin: "4px 0 8px" }}>
+                  Duration: ${inspectData.duration}${inspectData.formatsSummary ? ` · ${inspectData.formatsSummary}` : ""}
                 </p>
-                <div className="field" style=${{ maxWidth: "300px" }}>
-                  <label>Output Format & Quality</label>
-                  <select value=${selectedQuality} onChange=${(e) => setSelectedQuality(e.target.value)}>
-                    ${formatList.map((f) => html`<option key=${f.id} value=${f.id}>${f.label}</option>`)}
-                  </select>
+                <div className="media-options-grid">
+                  <div className="field" style=${{ minWidth: "210px" }}>
+                    <label>Quality / Format</label>
+                    <select value=${selectedQuality} onChange=${(e) => setSelectedQuality(e.target.value)}>
+                      ${formatList.map((f) => html`<option key=${f.id} value=${f.id}>${f.label}</option>`)}
+                    </select>
+                  </div>
+                  ${inspectData.isApiMedia &&
+                  html`
+                    <div className="field" style=${{ minWidth: "180px" }}>
+                      <label>Delivery Mode</label>
+                      <select value=${downloadMode} onChange=${(e) => setDownloadMode(e.target.value)}>
+                        <option value="stream">Download to Browser (Stream)</option>
+                        <option value="save">Save on API Server</option>
+                      </select>
+                    </div>
+                  `}
                 </div>
               </div>
             </div>
@@ -309,14 +421,14 @@
           ${needsBackendForUrl &&
           html`
             <div className="tool-alert">
-              <span>This link points to a webpage rather than a direct media file. Enter your compliant media backend URL below to download from non-direct URLs, or use a local file / direct .mp4 link.</span>
+              <span>Start the local video-downloader API server at http://127.0.0.1:3000 (or set your URL below).</span>
             </div>
           `}
 
           ${task.status === "running" &&
           html`
             <div className="tool-progress-wrap">
-              <div className="progress-banner-row"><span>Processing media...</span><span>${task.progress}%</span></div>
+              <div className="progress-banner-row"><span>Processing media with downloader API...</span><span>${task.progress}%</span></div>
               <div className="progress-track"><div className="progress-fill" style=${{ width: `${task.progress}%` }} /></div>
             </div>
           `}
@@ -328,19 +440,26 @@
             <button
               type="button"
               className="btn-primary"
-              disabled=${!inspectData || task.status === "running" || needsBackendForUrl}
+              disabled=${(!inspectData && !detectedPlatform) || task.status === "running" || needsBackendForUrl}
               onClick=${handleDownload}
             >
-              <${Icons.Download} size=${15} /> ${inspectData?.isLocalFile ? "Process & Download" : "Download"}
+              <${Icons.Download} size=${15} />
+              ${inspectData?.isLocalFile
+                ? "Process & Download"
+                : downloadMode === "save"
+                ? "Save to Server"
+                : activeTab === "audio"
+                ? "Download MP3"
+                : `Download Video (${selectedQuality || "720p"})`}
             </button>
             ${task.status === "running" && html`<button type="button" className="stop-pill-btn" onClick=${task.cancel}>Cancel</button>`}
           </div>
 
           <div className="field" style=${{ marginTop: "16px" }}>
-            <label>Compliant Backend Service URL (for non-direct URLs)</label>
+            <label>Video Downloader API URL</label>
             <input
               type="url"
-              placeholder="https://your-compliant-media-service.example.com"
+              placeholder="http://127.0.0.1:3000"
               value=${backendUrl}
               onInput=${(e) => setBackendUrl(e.target.value)}
             />

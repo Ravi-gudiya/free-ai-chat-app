@@ -2509,17 +2509,183 @@
     }
   }
 
-  async function inspectMediaUrl(url, backendEndpoint) {
+  const DEFAULT_MEDIA_API_URL = "http://127.0.0.1:3000";
+
+  const MEDIA_QUALITIES = [
+    { id: "best", label: "Best Quality (MP4)", ext: "mp4", group: "video" },
+    { id: "1080p", label: "1080p Full HD (MP4)", ext: "mp4", group: "video" },
+    { id: "720p", label: "720p HD (MP4)", ext: "mp4", group: "video" },
+    { id: "480p", label: "480p SD (MP4)", ext: "mp4", group: "video" },
+    { id: "360p", label: "360p Compact (MP4)", ext: "mp4", group: "video" },
+    { id: "audio", label: "Audio Only (MP3)", ext: "mp3", group: "audio" }
+  ];
+
+  function getMediaApiEndpoint(customEndpoint) {
+    const raw =
+      (customEndpoint !== undefined ? customEndpoint : "") ||
+      (typeof localStorage !== "undefined" ? localStorage.getItem(HISTORY_KEYS.mediaEndpoint) : "") ||
+      DEFAULT_MEDIA_API_URL;
+    return String(raw || DEFAULT_MEDIA_API_URL).trim().replace(/\/+$/, "");
+  }
+
+  function detectVideoPlatform(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || "").trim());
+      if (!/^https?:$/i.test(parsed.protocol)) return null;
+      const host = parsed.hostname.toLowerCase();
+      if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
+      if (host.includes("instagram.com")) return "instagram";
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function extractSupportedVideoUrls(text) {
+    const matches = String(text || "").match(/https?:\/\/[^\s<>"'`)\]]+/gi) || [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of matches) {
+      const cleaned = raw.replace(/[.,!?;:]+$/, "");
+      if (seen.has(cleaned)) continue;
+      if (detectVideoPlatform(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }
+
+  function formatMediaDuration(seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+    const total = Math.floor(seconds);
+    const hrs = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function buildApiFormats(info) {
+    const rawRes = Array.isArray(info?.formats)
+      ? [...new Set(info.formats.map((f) => f?.resolution).filter(Boolean))]
+      : [];
+    return {
+      video: MEDIA_QUALITIES.filter((q) => q.group === "video").map((q) => ({
+        ...q,
+        detected: rawRes.length > 0 ? `${q.label} · [${rawRes.slice(-4).join(", ")}]` : q.label
+      })),
+      audio: MEDIA_QUALITIES.filter((q) => q.group === "audio"),
+      images: info?.thumbnail ? [{ id: "thumb", label: "PNG/JPG · Video Thumbnail", ext: "jpg" }] : []
+    };
+  }
+
+  async function extractApiError(response, fallback) {
+    try {
+      const data = await response.json();
+      return data?.error?.message || data?.message || fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  async function checkMediaApiHealth(baseUrl, signal) {
+    const endpoint = getMediaApiEndpoint(baseUrl);
+    try {
+      const res = await fetch(`${endpoint}/health`, { signal });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        return { online: false, ok: false, endpoint, label: `API error (HTTP ${res.status})` };
+      }
+      const ytAvail = Boolean(data?.tools?.ytdlp?.available);
+      const ytVer = data?.tools?.ytdlp?.version || "";
+      const ffAvail = Boolean(data?.tools?.ffmpeg?.available);
+      const label = ytAvail
+        ? `Ready (yt-dlp ${ytVer}${ffAvail ? " + ffmpeg" : ""})`
+        : "yt-dlp unavailable";
+      return { online: true, ok: data.status === "ok", endpoint, ytdlpAvailable: ytAvail, ffmpegAvailable: ffAvail, label };
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      return { online: false, ok: false, endpoint, label: `API offline (${endpoint})` };
+    }
+  }
+
+  async function previewMediaUrl(url, baseUrl, signal) {
     const cleanUrl = (url || "").trim();
-    if (!cleanUrl) throw new Error("Please enter a valid media URL.");
-    if (backendEndpoint && backendEndpoint.trim()) {
-      const res = await fetch(`${backendEndpoint.replace(/\/+$/, "")}/inspect`, {
+    const endpoint = getMediaApiEndpoint(baseUrl);
+    const res = await fetch(`${endpoint}/api/preview?url=${encodeURIComponent(cleanUrl)}`, { signal });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    const p = data?.preview;
+    if (!p) return null;
+    return {
+      partial: true,
+      isApiMedia: true,
+      platform: p.platform || detectVideoPlatform(cleanUrl),
+      title: p.title || "Loading title...",
+      uploader: p.uploader || "",
+      durationSeconds: p.durationSeconds ?? null,
+      duration: p.durationSeconds ? formatMediaDuration(p.durationSeconds) : "Loading…",
+      thumbnail: p.thumbnail || "",
+      webpageUrl: p.webpageUrl || cleanUrl,
+      formatsSummary: "Loading available formats & duration…",
+      formats: buildApiFormats(p)
+    };
+  }
+
+  async function fetchMediaInfo(url, baseUrl, signal) {
+    const cleanUrl = (url || "").trim();
+    if (!cleanUrl) throw new Error("Please enter a YouTube or Instagram URL.");
+    const endpoint = getMediaApiEndpoint(baseUrl);
+    let res;
+    try {
+      res = await fetch(`${endpoint}/api/info`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal,
         body: JSON.stringify({ url: cleanUrl })
       });
-      if (!res.ok) throw new Error(`Media backend returned HTTP ${res.status}`);
-      return res.json();
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      throw new Error(
+        `Cannot reach Video Downloader API at ${endpoint}. Start video-downloader-api on http://127.0.0.1:3000 and try again.`
+      );
+    }
+    if (!res.ok) {
+      throw new Error(await extractApiError(res, `Media API returned HTTP ${res.status}`));
+    }
+    const info = await res.json();
+    const resolutions = Array.isArray(info.formats)
+      ? [...new Set(info.formats.map((f) => f?.resolution).filter(Boolean))]
+      : [];
+    return {
+      partial: false,
+      isApiMedia: true,
+      platform: info.platform || detectVideoPlatform(cleanUrl),
+      id: info.id || null,
+      title: info.title || "Untitled Video",
+      uploader: info.uploader || "",
+      durationSeconds: info.durationSeconds ?? null,
+      duration: info.durationSeconds ? formatMediaDuration(info.durationSeconds) : "Ready",
+      thumbnail: info.thumbnail || "",
+      webpageUrl: info.webpageUrl || cleanUrl,
+      formatsSummary:
+        resolutions.length > 0
+          ? `Detected formats: ${resolutions.slice(-6).join(", ")}`
+          : "Ready to download with selected quality.",
+      rawFormats: info.formats || [],
+      formats: buildApiFormats(info)
+    };
+  }
+
+  async function inspectMediaUrl(url, backendEndpoint, signal) {
+    const cleanUrl = (url || "").trim();
+    if (!cleanUrl) throw new Error("Please enter a valid media URL.");
+    const platform = detectVideoPlatform(cleanUrl);
+    if (platform || (backendEndpoint && backendEndpoint.trim())) {
+      return fetchMediaInfo(cleanUrl, backendEndpoint, signal);
     }
     const parsed = new URL(cleanUrl);
     const filename = parsed.pathname.split("/").filter(Boolean).pop() || parsed.hostname;
@@ -2550,6 +2716,72 @@
     };
   }
 
+  async function downloadFromMediaApi(
+    url,
+    { quality = "720p", mode = "stream", baseUrl, title = "video", signal, onProgress } = {}
+  ) {
+    const cleanUrl = (url || "").trim();
+    if (!cleanUrl) throw new Error("Please enter a valid video URL.");
+    const endpoint = getMediaApiEndpoint(baseUrl);
+
+    if (mode === "save") {
+      const res = await fetch(`${endpoint}/api/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({ url: cleanUrl, quality, mode: "save" })
+      });
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, `Download failed (HTTP ${res.status})`));
+      }
+      const data = await res.json();
+      onProgress?.(100);
+      return data;
+    }
+
+    const query = new URLSearchParams({ url: cleanUrl, quality, mode: "stream" });
+    const res = await fetch(`${endpoint}/api/download?${query.toString()}`, { signal });
+    if (!res.ok) {
+      throw new Error(await extractApiError(res, `Download failed (HTTP ${res.status})`));
+    }
+
+    const disp = res.headers.get("content-disposition");
+    const dispMatch = disp ? /filename="?([^";\r\n]+)"?/i.exec(disp) : null;
+    const ext = quality === "audio" ? "mp3" : "mp4";
+    const safeTitle = String(title || "video").replace(/[\\/:*?"<>|\r\n]+/g, "_").trim() || "video";
+    const filename = dispMatch ? dispMatch[1] : `${safeTitle}.${ext}`;
+
+    const totalBytes = Number(res.headers.get("content-length") || 0);
+    let blob;
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        if (signal && signal.aborted) {
+          await reader.cancel().catch(() => {});
+          throw new DOMException("Aborted", "AbortError");
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.length;
+          if (totalBytes > 0) {
+            onProgress?.(Math.min(99, Math.max(15, Math.round((received / totalBytes) * 100))));
+          }
+        }
+      }
+      blob = new Blob(chunks, { type: res.headers.get("content-type") || (quality === "audio" ? "audio/mpeg" : "video/mp4") });
+    } else {
+      blob = await res.blob();
+    }
+
+    onProgress?.(100);
+    triggerBlobDownload(blob, filename);
+    return { mode: "stream", filename, sizeBytes: blob.size, quality };
+  }
+
   function triggerBlobDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2561,11 +2793,21 @@
 
   global.ProductivityServices = {
     HISTORY_KEYS,
+    DEFAULT_MEDIA_API_URL,
+    MEDIA_QUALITIES,
     SUPPORTED_FORMATS,
     CONVERSION_TARGETS,
     loadExternalScript,
     formatBytes,
+    formatMediaDuration,
     detectFormat,
+    detectVideoPlatform,
+    extractSupportedVideoUrls,
+    getMediaApiEndpoint,
+    checkMediaApiHealth,
+    previewMediaUrl,
+    fetchMediaInfo,
+    downloadFromMediaApi,
     estimateOutputSize,
     convertDocument,
     mergePdfs,
