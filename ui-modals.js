@@ -428,19 +428,21 @@
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="modal-card modal-card-wide">
+        <div className="modal-panel modal-panel-wide">
           <div className="modal-head">
             <div style=${{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <h3>YouTube & Instagram Downloader</h3>
+              <h2>YouTube & Instagram Downloader</h2>
               <span className=${`media-health-pill ${health?.online ? "ok" : "err"}`}>
                 <span className="status-dot" />
                 ${checkingHealth ? "Checking API..." : health?.label || "API: unknown"}
               </span>
             </div>
-            <button type="button" className="icon-btn" onClick=${onClose} aria-label="Close">✕</button>
+            <button type="button" className="icon-pill-btn" onClick=${onClose} aria-label="Close">
+              <${Icons.Close} size=${15} />
+            </button>
           </div>
 
-          <div className="modal-body">
+          <div className="modal-content">
             <div className="media-health-bar">
               <div className="media-input-wrap" style=${{ flex: 1 }}>
                 <input
@@ -519,15 +521,15 @@
             `}
 
             <div className="media-options-grid">
-              <div className="field-group">
-                <label className="field-label">Quality</label>
+              <div className="field">
+                <label>Quality</label>
                 <div className="media-tabs">
                   ${qualities.map(
                     (q) => html`
                       <button
                         key=${q.id}
                         type="button"
-                        className=${`pill-tab ${quality === q.id ? "active" : ""}`}
+                        className=${`submodel-chip ${quality === q.id ? "active" : ""}`}
                         onClick=${() => setQuality(q.id)}
                       >
                         ${q.label}
@@ -537,19 +539,19 @@
                 </div>
               </div>
 
-              <div className="field-group">
-                <label className="field-label">Delivery Mode</label>
+              <div className="field">
+                <label>Delivery Mode</label>
                 <div className="media-tabs">
                   <button
                     type="button"
-                    className=${`pill-tab ${mode === "stream" ? "active" : ""}`}
+                    className=${`submodel-chip ${mode === "stream" ? "active" : ""}`}
                     onClick=${() => setMode("stream")}
                   >
                     Browser Download (stream)
                   </button>
                   <button
                     type="button"
-                    className=${`pill-tab ${mode === "save" ? "active" : ""}`}
+                    className=${`submodel-chip ${mode === "save" ? "active" : ""}`}
                     onClick=${() => setMode("save")}
                   >
                     Save on Server (save)
@@ -559,8 +561,8 @@
             </div>
 
             ${(progressText || statusMsg) &&
-            html`<div className="status-banner success">${progressText || statusMsg}</div>`}
-            ${error && html`<div className="status-banner error">${error}</div>`}
+            html`<div className="tool-alert success">${progressText || statusMsg}</div>`}
+            ${error && html`<div className="tool-alert error">${error}</div>`}
           </div>
 
           <div className="modal-foot" style=${{ justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>

@@ -2010,8 +2010,9 @@ select {
 
 .media-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 8px;
 }
 
 .media-preview-card {
@@ -2076,15 +2077,17 @@ select {
   font-size: 12px;
   font-weight: 600;
   border: 1px solid var(--border);
-  background: var(--bg-soft);
-  color: var(--text-muted);
+  background: var(--card);
+  color: var(--text-secondary);
 }
 
-.media-health-pill .status-dot {
+.media-health-pill .status-dot,
+.media-health-pill .media-health-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
+  flex-shrink: 0;
 }
 
 .media-health-pill.ok {
@@ -2123,7 +2126,7 @@ select {
   letter-spacing: 0.02em;
   text-transform: uppercase;
   border: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: var(--card);
   color: var(--text);
   flex-shrink: 0;
 }
@@ -2145,6 +2148,16 @@ select {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 14px;
   margin-top: 12px;
+}
+
+.modal-panel .media-options-grid {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.media-options-grid > .field {
+  min-width: 0;
+  margin-bottom: 0;
 }
 
 .media-meta-top {
@@ -2179,7 +2192,7 @@ select {
   padding: 6px 11px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: var(--card);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 500;
@@ -2188,13 +2201,13 @@ select {
 }
 
 .chat-media-link-btn:hover {
-  border-color: var(--accent);
+  border-color: var(--primary);
   transform: translateY(-1px);
 }
 
-.modal-card-wide {
-  max-width: 680px;
-  width: min(94vw, 680px);
+.modal-panel.modal-panel-wide {
+  max-width: 700px;
+  width: min(94vw, 700px);
 }
 
 /* Utilities */
