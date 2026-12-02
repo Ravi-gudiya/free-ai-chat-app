@@ -74,7 +74,7 @@
   const DEFAULT_SETTINGS = DEFAULT_CUSTOM_API_URL
     ? {
         provider: "custom",
-        model: "default",
+        model: "assistant",
         customModel: "",
         customApiUrl: DEFAULT_CUSTOM_API_URL,
         apiKeys: { gemini: "", groq: "", openrouter: "" },
@@ -106,7 +106,7 @@
       };
       if (merged.provider === "demo" && DEFAULT_CUSTOM_API_URL) {
         merged.provider = "custom";
-        merged.model = "default";
+        merged.model = "assistant";
       } else if (merged.provider === "demo" && !DEFAULT_CUSTOM_API_URL) {
         merged.provider = "freecloud";
         merged.model = "openai";
@@ -118,6 +118,20 @@
           merged.provider = "freecloud";
           merged.model = "openai";
         }
+      }
+      if (merged.provider === "custom" && (!merged.model || merged.model === "default")) {
+        merged.model = "assistant";
+      }
+      if (
+        DEFAULT_CUSTOM_API_URL &&
+        !localStorage.getItem("freechat_migrated_local_api_v26") &&
+        (merged.provider === "freecloud" || merged.provider === "custom")
+      ) {
+        merged.provider = "custom";
+        merged.model = merged.model === "default" || !merged.model ? "assistant" : merged.model;
+        merged.customApiUrl = DEFAULT_CUSTOM_API_URL;
+        localStorage.setItem("freechat_migrated_local_api_v26", "1");
+        localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(merged));
       }
       if (
         !DEFAULT_CUSTOM_API_URL &&
@@ -237,7 +251,7 @@
 
     const createNewChat = useCallback(() => {
       if (isGenerating) return;
-      const newChat = { id: createId(), title: "New Chat", updatedAt: Date.now(), messages: [] };
+      const newChat = { id: createId(), sessionId: null, title: "New Chat", updatedAt: Date.now(), messages: [] };
       setChats((prev) => [newChat, ...prev]);
       setActiveChatId(newChat.id);
       if (window.innerWidth <= 900) setSidebarCollapsed(true);
@@ -251,6 +265,7 @@
 
     const runAssistantTurn = useCallback(
       async (chatId, contextMessages) => {
+        const existingSessionId = chatsRef.current.find((c) => c.id === chatId)?.sessionId || null;
         setChats((prev) =>
           prev.map((c) =>
             c.id === chatId
@@ -300,15 +315,25 @@
             setStatusText("Thinking...");
           }
 
+          const defaultPersonaPrompt = PERSONA_PROMPTS[settings.persona || "general"] || PERSONA_PROMPTS.general;
+          const isUnmodifiedDefaultPrompt =
+            settings.provider === "custom" &&
+            !thinkingMode &&
+            !webSearchMode &&
+            (!settings.systemPrompt || settings.systemPrompt.trim() === defaultPersonaPrompt);
+
           await streamChatResponse({
             provider: settings.provider,
             model: settings.model,
             customModel: settings.customModel,
             customApiUrl: settings.customApiUrl,
+            persona: settings.persona,
+            sessionId: existingSessionId,
+            stream: true,
             apiKeys: settings.apiKeys,
             ollamaUrl: settings.ollamaUrl,
             messages: cleanMessages,
-            systemPrompt: effectivePrompt,
+            systemPrompt: isUnmodifiedDefaultPrompt ? null : effectivePrompt,
             temperature: Number(settings.temperature),
             signal: controller.signal,
             onModelProgress: (info) => {
@@ -316,6 +341,17 @@
               else setModelProgress(info);
             },
             onStatus: (text) => setStatusText(text),
+            onSessionId: (nextSessionId) => {
+              if (!nextSessionId) return;
+              chatsRef.current = chatsRef.current.map((c) =>
+                c.id === chatId ? { ...c, sessionId: nextSessionId } : c
+              );
+              setChats((prev) =>
+                prev.map((c) =>
+                  c.id === chatId && c.sessionId !== nextSessionId ? { ...c, sessionId: nextSessionId } : c
+                )
+              );
+            },
             onToken: (_, fullText) => {
               finalContent = fullText;
               updateChatMessages(chatId, (msgs) => {
@@ -371,12 +407,14 @@
           const titleBase = trimmed || attachment?.name || "New Chat";
           const newChat = {
             id: createId(),
+            sessionId: null,
             title: titleBase.slice(0, 42) + (titleBase.length > 42 ? "…" : ""),
             updatedAt: Date.now(),
             messages: []
           };
           targetId = newChat.id;
           existingMessages = [];
+          chatsRef.current = [newChat, ...chatsRef.current];
           setChats((prev) => [newChat, ...prev]);
           setActiveChatId(targetId);
         } else if (existingMessages.length === 0) {
@@ -436,6 +474,7 @@
       const copy = {
         ...structuredClone(source),
         id: createId(),
+        sessionId: null,
         title: `${source.title || "Chat"} (Copy)`,
         pinned: false,
         updatedAt: Date.now()

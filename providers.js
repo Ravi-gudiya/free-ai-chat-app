@@ -1,8 +1,14 @@
 (function (global) {
   "use strict";
 
-  // Paste your deployed Cloudflare Worker URL here so all visitors can chat immediately without entering any key:
-  const DEFAULT_CUSTOM_API_URL = "";
+  // Dedicated local AI Chat API defaults
+  const DEFAULT_CUSTOM_API_URL = "http://127.0.0.1:8020";
+  const DEDICATED_AI_HEADERS = Object.freeze({
+    "Content-Type": "application/json",
+    "X-App-Id": "ai-chat",
+    "X-API-Key": "sk-myai-Kn6XOB5WXkDOZUC0bTkl6LqypeWb28Nj"
+  });
+  const DEDICATED_PERSONAS = new Set(["assistant", "concise", "coder", "analyst"]);
 
   const PROVIDER_CONFIG = {
     freecloud: {
@@ -17,12 +23,17 @@
       ]
     },
     custom: {
-      name: "My Custom API",
-      badge: "Worker",
+      name: "My Own API",
+      badge: "Local AI",
       requiresKey: false,
       infoHtml:
-        'Connects to <strong>your own Cloudflare Worker API</strong> (from <code>cloudflare-worker/worker.js</code>) so your API keys stay hidden on the server and visitors can chat directly.',
-      models: [{ id: "default", label: "Fast Assistant" }]
+        'Connects to your dedicated local AI Chat API at <code>http://127.0.0.1:8020</code> with session memory and SSE streaming.',
+      models: [
+        { id: "assistant", label: "Assistant (Default)" },
+        { id: "concise", label: "Concise" },
+        { id: "coder", label: "Coder" },
+        { id: "analyst", label: "Analyst" }
+      ]
     },
     webllm: {
       name: "In-Browser AI",
@@ -131,12 +142,72 @@
     if (buffer.trim()) onDataLine(buffer.trim());
   }
 
+  async function readSseEvents(response, onEvent, signal) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let currentEvent = "message";
+    let dataLines = [];
+
+    const flush = () => {
+      if (!dataLines.length) {
+        currentEvent = "message";
+        return;
+      }
+      const data = dataLines.join("\n");
+      const event = currentEvent || "message";
+      currentEvent = "message";
+      dataLines = [];
+      onEvent(event, data);
+    };
+
+    const processLine = (rawLine) => {
+      const line = rawLine.replace(/\r$/, "");
+      if (line === "") {
+        flush();
+        return;
+      }
+      if (line.startsWith(":")) return;
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim() || "message";
+        return;
+      }
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    };
+
+    while (true) {
+      if (signal && signal.aborted) {
+        await reader.cancel();
+        throw new DOMException("Aborted", "AbortError");
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        processLine(rawLine);
+      }
+    }
+    if (buffer) {
+      for (const rawLine of buffer.split("\n")) {
+        processLine(rawLine);
+      }
+    }
+    flush();
+  }
+
   async function extractHttpError(response) {
     let message = `HTTP ${response.status}`;
     try {
       const data = await response.json();
       const entry = Array.isArray(data) ? data[0] : data;
-      message = entry?.error?.message || entry?.message || message;
+      const detail = Array.isArray(entry?.detail) ? entry.detail[0]?.msg : entry?.detail;
+      const errField = typeof entry?.error === "string" ? entry.error : entry?.error?.message;
+      message = errField || detail || entry?.message || message;
     } catch (_) {
       // keep default status text
     }
@@ -490,51 +561,142 @@
     return fullText;
   }
 
-  async function streamCustomApi({ endpoint, model, messages, systemPrompt, temperature, signal, onToken }) {
-    const targetUrl = (endpoint || DEFAULT_CUSTOM_API_URL || "").trim();
-    if (!targetUrl) {
-      throw new Error(
-        "Your backend API URL is not configured yet. Deploy cloudflare-worker/worker.js on Cloudflare (free) and paste your Worker URL in ⚙ Settings → Backend API URL."
-      );
+  function resolveCustomApiUrls(endpoint) {
+    const raw = (endpoint || DEFAULT_CUSTOM_API_URL || "").trim().replace(/\/+$/, "");
+    if (!raw) {
+      throw new Error("Dedicated AI Chat API URL is not configured. Set it in Settings -> Backend API URL.");
+    }
+    const isChatPath = /\/api\/chat$/i.test(raw);
+    const baseUrl = isChatPath ? raw.replace(/\/api\/chat$/i, "") : raw;
+    const chatUrl = isChatPath ? raw : `${baseUrl}/api/chat`;
+    const healthUrl = `${baseUrl}/health`;
+    return { baseUrl, chatUrl, healthUrl };
+  }
+
+  function resolveCustomPersona(model, persona) {
+    const cleanModel = String(model || "").trim().toLowerCase();
+    if (DEDICATED_PERSONAS.has(cleanModel)) return cleanModel;
+    const cleanPersona = String(persona || "").trim().toLowerCase();
+    if (DEDICATED_PERSONAS.has(cleanPersona)) return cleanPersona;
+    if (cleanPersona === "coder") return "coder";
+    return "assistant";
+  }
+
+  async function checkCustomApiHealth(endpoint, signal) {
+    const { healthUrl, baseUrl } = resolveCustomApiUrls(endpoint);
+    const res = await fetch(healthUrl, {
+      method: "GET",
+      headers: { ...DEDICATED_AI_HEADERS },
+      signal
+    });
+    if (!res.ok) throw await extractHttpError(res);
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, baseUrl, healthUrl, data };
+  }
+
+  async function streamCustomApi({
+    endpoint,
+    model,
+    persona,
+    sessionId,
+    messages,
+    systemPrompt,
+    stream = true,
+    signal,
+    onToken,
+    onSessionId
+  }) {
+    const { chatUrl, baseUrl } = resolveCustomApiUrls(endpoint);
+    const lastUser = [...(messages || [])].reverse().find((m) => m?.role === "user");
+    const messageText = String(lastUser?.content || messages?.[messages.length - 1]?.content || "").trim();
+    if (!messageText) {
+      throw new Error("Message is required.");
     }
 
-    const response = await fetch(targetUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({ model, messages, systemPrompt, temperature })
-    });
+    const requestBody = {
+      message: messageText,
+      session_id: sessionId || null,
+      persona: resolveCustomPersona(model, persona),
+      system_prompt: systemPrompt && String(systemPrompt).trim() ? String(systemPrompt).trim() : null,
+      stream: stream !== false
+    };
+
+    let response;
+    try {
+      response = await fetch(chatUrl, {
+        method: "POST",
+        headers: { ...DEDICATED_AI_HEADERS },
+        signal,
+        body: JSON.stringify(requestBody)
+      });
+    } catch (err) {
+      if (err && err.name === "AbortError") throw err;
+      throw new Error(
+        `Cannot reach local AI Chat API at ${chatUrl}. Ensure the server at ${baseUrl} is running.`
+      );
+    }
 
     if (!response.ok) throw await extractHttpError(response);
 
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
     if (contentType.includes("application/json")) {
       const json = await response.json();
-      if (json?.error) throw new Error(typeof json.error === "string" ? json.error : json.error.message || "API error");
-      const text = json?.text || json?.reply || json?.response || json?.choices?.[0]?.message?.content || "";
+      if (json?.error) {
+        throw new Error(typeof json.error === "string" ? json.error : json.error.message || "API error");
+      }
+      if (json?.session_id) onSessionId?.(json.session_id);
+      const text = json?.reply ?? json?.text ?? json?.response ?? json?.choices?.[0]?.message?.content ?? "";
       if (text) onToken(text, text);
       return text;
     }
 
     let fullText = "";
-    await readSseLines(
+    await readSseEvents(
       response,
-      (line) => {
-        if (!line.startsWith("data:")) return;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") return;
+      (eventName, payload) => {
+        const trimmed = (payload || "").trim();
+        if (!trimmed || trimmed === "[DONE]") return;
+        let json;
         try {
-          const json = JSON.parse(payload);
-          if (json?.error) {
-            throw new Error(typeof json.error === "string" ? json.error : json.error.message || "Stream error");
-          }
-          const delta = json?.text ?? json?.choices?.[0]?.delta?.content ?? "";
+          json = JSON.parse(trimmed);
+        } catch (_) {
+          return;
+        }
+        if (json?.error) {
+          throw new Error(typeof json.error === "string" ? json.error : json.error.message || "Stream error");
+        }
+        if (eventName === "error") {
+          throw new Error(json?.message || json?.detail || "Stream error");
+        }
+        if (json?.session_id) {
+          onSessionId?.(json.session_id);
+        }
+
+        if (eventName === "chunk") {
+          const delta = json?.token ?? json?.text ?? json?.choices?.[0]?.delta?.content ?? "";
           if (delta) {
             fullText += delta;
             onToken(delta, fullText);
           }
-        } catch (parseErr) {
-          if (!(parseErr instanceof SyntaxError)) throw parseErr;
+          return;
+        }
+
+        if (eventName === "done") {
+          if (!fullText && typeof json?.reply === "string" && json.reply) {
+            fullText = json.reply;
+            onToken(json.reply, fullText);
+          }
+          return;
+        }
+
+        // Fallback if an SSE message arrives without explicit event: header
+        const fallbackDelta = json?.token ?? json?.text ?? json?.choices?.[0]?.delta?.content ?? "";
+        if (fallbackDelta) {
+          fullText += fallbackDelta;
+          onToken(fallbackDelta, fullText);
+        } else if (!fullText && typeof json?.reply === "string" && json.reply) {
+          fullText = json.reply;
+          onToken(json.reply, fullText);
         }
       },
       signal
@@ -631,14 +793,43 @@
   }
 
   async function streamChatResponse(options) {
-    const { provider, model, customModel, customApiUrl, apiKeys, ollamaUrl, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress } = options;
+    const {
+      provider,
+      model,
+      customModel,
+      customApiUrl,
+      persona,
+      sessionId,
+      stream,
+      apiKeys,
+      ollamaUrl,
+      messages,
+      systemPrompt,
+      temperature,
+      signal,
+      onToken,
+      onSessionId,
+      onStatus,
+      onModelProgress
+    } = options;
     const chosenModel = (customModel && customModel.trim()) || model;
 
     if (provider === "freecloud") {
       return streamFreeCloudAI({ model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onStatus });
     }
     if (provider === "custom") {
-      return streamCustomApi({ endpoint: customApiUrl, model: chosenModel, messages, systemPrompt, temperature, signal, onToken });
+      return streamCustomApi({
+        endpoint: customApiUrl,
+        model: chosenModel,
+        persona,
+        sessionId,
+        messages,
+        systemPrompt,
+        stream,
+        signal,
+        onToken,
+        onSessionId
+      });
     }
     if (provider === "webllm") {
       return streamWebLLM({ model: chosenModel, messages, systemPrompt, temperature, signal, onToken, onStatus, onModelProgress });
@@ -725,6 +916,7 @@
     DEFAULT_CUSTOM_API_URL,
     normalizeGeminiModel,
     fetchWebSearchContext,
+    checkCustomApiHealth,
     streamChatResponse,
     fetchOllamaModels
   };
